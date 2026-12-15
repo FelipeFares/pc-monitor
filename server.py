@@ -184,7 +184,12 @@ FPS_IGNORE = {"dwm.exe", "explorer.exe", "claude.exe", "chrome.exe", "msedge.exe
               "librehardwaremonitor.exe", "spotify.exe", "whatsapp.exe", "obs64.exe", "xboxpcapp.exe",
               "gamebar.exe", "widgets.exe", "powertoys.exe", "teams.exe", "ms-teams.exe", "slack.exe",
               "msedgewebview2.exe", "epicwebhelper.exe", "battle.net.exe", "riotclientux.exe",
-              "nvidia share.exe", "eadesktop.exe", "ubisoftconnect.exe", "galaxyclient.exe", "vlc.exe"}
+              "nvidia share.exe", "eadesktop.exe", "ubisoftconnect.exe", "galaxyclient.exe", "vlc.exe",
+              # players de vídeo: desenham como jogo, mas não são
+              "jellyfin desktop.exe", "jellyfinmediaplayer.exe", "jellyfin media player.exe", "mpv.exe",
+              "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe", "potplayermini64.exe", "potplayer.exe", "kodi.exe",
+              "plex.exe", "plex htpc.exe", "stremio.exe", "wwahost.exe", "netflix.exe", "primevideo.exe",
+              "disney+.exe", "itunes.exe", "applemusic.exe", "obs32.exe", "streamlabs obs.exe"}
 
 
 class FpsReader(threading.Thread):
@@ -251,6 +256,8 @@ class FpsReader(threading.Thread):
                             self.erro = None
                         continue
                     if cols[i_app].startswith("<"):  # "<unknown>": processo sem nome (sistema)
+                        continue
+                    if cols[i_app].lower() in FPS_IGNORE:  # garantia, além do --exclude do PresentMon
                         continue
                     try:
                         pid, t, ft = int(cols[i_pid]), float(cols[i_t]), float(cols[i_ft])
