@@ -510,7 +510,7 @@ CONFIG_PADRAO = {
         "g5_disco": 90,           # % de uso de um disco do servidor
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
-    "g5": {"url": None},          # ex.: http://192.168.0.10/status.json
+    "g5": {"url": None, "nome": None},  # ex.: http://192.168.0.10/status.json, "Servidor"
     "energia": {
         "preco_kwh": None,        # R$ por kWh com impostos; sem ele, o custo não aparece
         "resto_w": 60,            # estimativa do resto do PC (placa-mãe, RAM, SSDs, ventoinhas)
@@ -570,6 +570,7 @@ class G5Reader(threading.Thread):
         d = self.dados or {}
         discos = {k: v.get("uso_pct") for k, v in (d.get("discos") or {}).items() if isinstance(v, dict)}
         return {
+            "nome": config()["g5"].get("nome") or "Servidor",
             "online": self.falhas < 3,  # 3 falhas seguidas (45 s) antes de alarmar
             "idade": round(time.time() - self.ok_em) if self.ok_em else None,
             "temp": d.get("temp_c"), "cpu": d.get("cpu_pct"),

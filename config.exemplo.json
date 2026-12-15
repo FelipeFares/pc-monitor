@@ -11,7 +11,8 @@
   },
 
   "g5": {
-    "url": null
+    "url": null,
+    "nome": "Servidor"
   },
 
   "energia": {

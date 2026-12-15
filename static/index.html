@@ -24,84 +24,91 @@
     <div class="direita">
       <span class="relogio" id="relogio">--:--</span>
       <button class="btn acesa" id="btnAcesa" type="button" data-modo="off">TELA ACESA <i>常時</i></button>
-      <button class="btn" id="btnSessoes" type="button">SESSÕES <i>記録</i></button>
+      <nav class="abas" id="abas" aria-label="Telas">
+        <button type="button" data-ir="0" aria-current="true">JOGO <i>戦闘</i></button>
+        <button type="button" data-ir="1">SESSÕES <i>記録</i></button>
+      </nav>
       <button class="btn" id="btnSensores" type="button">SENSORES <i>計器</i></button>
       <button class="btn" id="btnJogo" type="button">MODO JOGO <i>全画面</i></button>
       <div class="plate" id="plate" data-tone="wait" role="status" aria-live="polite">CONECTANDO <i>接続</i></div>
     </div>
   </header>
 
-  <div class="aviso" id="aviso" hidden>
-    <b>SENSORES DESLIGADOS</b> — temperatura e consumo da CPU e ventoinhas vêm do <b>LibreHardwareMonitor</b>.
-    Abra o LibreHardwareMonitor (pasta LibreHardwareMonitor do projeto) ou o HWiNFO64 com Shared Memory.
-  </div>
+  <div class="telas" id="telas">
+    <section class="tela tela-jogo" id="telaJogo" data-tela="0" aria-label="Jogo">
+    <div class="aviso" id="aviso" hidden>
+      <b>SENSORES DESLIGADOS</b> — temperatura e consumo da CPU e ventoinhas vêm do <b>LibreHardwareMonitor</b>.
+      Abra o LibreHardwareMonitor (pasta LibreHardwareMonitor do projeto) ou o HWiNFO64 com Shared Memory.
+    </div>
 
-  <main class="unidades">
-    <!-- ============ GPU ============ -->
-    <section class="unidade" id="uGpu" aria-label="GPU">
-      <h2 class="titulo"><span class="jp">初号機</span> GPU <small id="gpuNome">--</small>
-        <span class="tags" id="gpuTags"></span></h2>
-      <div class="corpo">
-        <div class="medidor" id="gGpu"></div>
-        <div class="leituras">
-          <div class="ro"><span class="k">USO <i>負荷</i></span><span class="v"><b id="gpuUtil">--</b><small>%</small></span><span class="bar"><i id="gpuUtilBar"></i></span></div>
-          <div class="ro"><span class="k">CLOCK <i>周波数</i></span><span class="v"><b id="gpuClock">--</b><small>MHz</small></span><span class="sub" id="gpuClockSub">mem --</span></div>
-          <div class="ro"><span class="k">ENERGIA <i>電力</i></span><span class="v"><b id="gpuPower">--</b><small>W</small></span><span class="bar"><i id="gpuPowerBar"></i></span></div>
-          <div class="ro"><span class="k">VRAM <i>映像記憶</i></span><span class="v"><b id="gpuVram">--</b><small id="gpuVramTot">/ -- GB</small></span><span class="bar"><i id="gpuVramBar"></i></span></div>
-        </div>
+    <section class="ocioso" id="ocioso" hidden aria-label="Modo ocioso">
+      <div class="oc-relogio tile">
+        <div class="oc-hora" id="ocHora">--:--</div>
+        <div class="oc-data" id="ocData">--</div>
+        <div class="oc-pc" id="ocPc"></div>
+        <button class="btn oc-completo" id="btnCompleto" type="button">PAINEL COMPLETO <i>計器</i></button>
       </div>
-      <div class="rodape-u">
-        <span id="gpuExtra">ventoinha --</span>
-        <span class="leg"><i class="l-temp"></i>temp <i class="l-uso"></i>uso · 2 min</span>
-      </div>
-      <canvas class="grafico" id="cGpu"></canvas>
+      <div class="oc-g5 tile" id="ocG5" hidden></div>
+      <div class="oc-ultima tile" id="ocUltima"></div>
     </section>
 
-    <!-- ============ CPU ============ -->
-    <section class="unidade" id="uCpu" aria-label="CPU">
-      <h2 class="titulo"><span class="jp">零号機</span> CPU <small id="cpuNome">--</small>
-        <span class="tags" id="cpuTags"></span></h2>
-      <div class="corpo">
-        <div class="medidor" id="gCpu"></div>
-        <div class="leituras">
-          <div class="ro"><span class="k">USO <i>負荷</i></span><span class="v"><b id="cpuUtil">--</b><small>%</small></span><span class="bar"><i id="cpuUtilBar"></i></span></div>
-          <div class="ro"><span class="k">CLOCK <i>周波数</i></span><span class="v"><b id="cpuClock">--</b><small>MHz</small></span><span class="sub" id="cpuClockSub">P -- · E --</span></div>
-          <div class="ro"><span class="k">ENERGIA <i>電力</i></span><span class="v"><b id="cpuPower">--</b><small>W</small></span><span class="bar"><i id="cpuPowerBar"></i></span></div>
-          <div class="ro"><span class="k">RAM <i>記憶</i></span><span class="v"><b id="ram">--</b><small id="ramTot">/ -- GB</small></span><span class="bar"><i id="ramBar"></i></span></div>
+    <main class="unidades" id="unidades">
+      <!-- ============ GPU ============ -->
+      <section class="unidade" id="uGpu" aria-label="GPU">
+        <h2 class="titulo"><span class="jp">初号機</span> GPU <small id="gpuNome">--</small>
+          <span class="tags" id="gpuTags"></span></h2>
+        <div class="corpo">
+          <div class="medidor" id="gGpu"></div>
+          <div class="leituras">
+            <div class="ro"><span class="k">USO <i>負荷</i></span><span class="v"><b id="gpuUtil">--</b><small>%</small></span><span class="bar"><i id="gpuUtilBar"></i></span></div>
+            <div class="ro"><span class="k">CLOCK <i>周波数</i></span><span class="v"><b id="gpuClock">--</b><small>MHz</small></span><span class="sub" id="gpuClockSub">mem --</span></div>
+            <div class="ro"><span class="k">ENERGIA <i>電力</i></span><span class="v"><b id="gpuPower">--</b><small>W</small></span><span class="bar"><i id="gpuPowerBar"></i></span></div>
+            <div class="ro"><span class="k">VRAM <i>映像記憶</i></span><span class="v"><b id="gpuVram">--</b><small id="gpuVramTot">/ -- GB</small></span><span class="bar"><i id="gpuVramBar"></i></span></div>
+          </div>
         </div>
+        <div class="rodape-u">
+          <span id="gpuExtra">ventoinha --</span>
+          <span class="leg"><i class="l-temp"></i>temp <i class="l-uso"></i>uso · 2 min</span>
+        </div>
+        <canvas class="grafico" id="cGpu"></canvas>
+      </section>
+
+      <!-- ============ CPU ============ -->
+      <section class="unidade" id="uCpu" aria-label="CPU">
+        <h2 class="titulo"><span class="jp">零号機</span> CPU <small id="cpuNome">--</small>
+          <span class="tags" id="cpuTags"></span></h2>
+        <div class="corpo">
+          <div class="medidor" id="gCpu"></div>
+          <div class="leituras">
+            <div class="ro"><span class="k">USO <i>負荷</i></span><span class="v"><b id="cpuUtil">--</b><small>%</small></span><span class="bar"><i id="cpuUtilBar"></i></span></div>
+            <div class="ro"><span class="k">CLOCK <i>周波数</i></span><span class="v"><b id="cpuClock">--</b><small>MHz</small></span><span class="sub" id="cpuClockSub">P -- · E --</span></div>
+            <div class="ro"><span class="k">ENERGIA <i>電力</i></span><span class="v"><b id="cpuPower">--</b><small>W</small></span><span class="bar"><i id="cpuPowerBar"></i></span></div>
+            <div class="ro"><span class="k">RAM <i>記憶</i></span><span class="v"><b id="ram">--</b><small id="ramTot">/ -- GB</small></span><span class="bar"><i id="ramBar"></i></span></div>
+          </div>
+        </div>
+        <div class="nucleos" id="nucleos" aria-label="uso por thread"></div>
+        <canvas class="grafico" id="cCpu"></canvas>
+      </section>
+    </main>
+
+    <section class="faixa" aria-label="Resumo">
+      <div class="tile fps" id="tFps">
+        <div class="fps-num"><span class="k">FPS <i>毎秒</i></span><span class="v"><b id="fps">--</b><small id="fpsLow"></small></span><span class="sub" id="fpsSub">sem leitura</span></div>
+        <canvas class="fps-graf" id="cFps" aria-label="FPS nos últimos 2 minutos"></canvas>
       </div>
-      <div class="nucleos" id="nucleos" aria-label="uso por thread"></div>
-      <canvas class="grafico" id="cCpu"></canvas>
+      <div class="tile"><span class="k">PICO SESSÃO <i>最大</i></span><span class="v duo"><b id="pkGpu">--</b><small>GPU</small><b id="pkCpu">--</b><small>CPU</small></span><span class="sub"><button type="button" class="mini" id="btnZerar">zerar</button> <span id="pkDesde">--</span></span></div>
+      <div class="tile"><span class="k">VENTOINHAS <i>送風</i></span><span class="lista" id="fans">--</span></div>
+      <div class="tile"><span class="k">REDE <i>通信</i></span><span class="v"><b id="netRx">--</b><small>Mb/s ↓</small></span><span class="sub" id="netTx">↑ --</span></div>
+      <div class="tile"><span class="k">DISCO <i>格納</i></span><span class="lista" id="disco">--</span></div>
+      <div class="tile baterias" id="tBat" hidden>
+        <span class="k">BATERIAS <i>電池</i></span>
+        <div class="bat-lista" id="batLista"></div>
+      </div>
     </section>
-  </main>
+    </section>
 
-  <section class="faixa" aria-label="Resumo">
-    <div class="tile fps" id="tFps">
-      <div class="fps-num"><span class="k">FPS <i>毎秒</i></span><span class="v"><b id="fps">--</b><small id="fpsLow"></small></span><span class="sub" id="fpsSub">sem leitura</span></div>
-      <canvas class="fps-graf" id="cFps" aria-label="FPS nos últimos 2 minutos"></canvas>
-    </div>
-    <div class="tile"><span class="k">PICO SESSÃO <i>最大</i></span><span class="v duo"><b id="pkGpu">--</b><small>GPU</small><b id="pkCpu">--</b><small>CPU</small></span><span class="sub"><button type="button" class="mini" id="btnZerar">zerar</button> <span id="pkDesde">--</span></span></div>
-    <div class="tile"><span class="k">VENTOINHAS <i>送風</i></span><span class="lista" id="fans">--</span></div>
-    <div class="tile"><span class="k">REDE <i>通信</i></span><span class="v"><b id="netRx">--</b><small>Mb/s ↓</small></span><span class="sub" id="netTx">↑ --</span></div>
-    <div class="tile"><span class="k">DISCO <i>格納</i></span><span class="lista" id="disco">--</span></div>
-    <div class="tile baterias" id="tBat" hidden>
-      <span class="k">BATERIAS <i>電池</i></span>
-      <div class="bat-lista" id="batLista"></div>
-    </div>  </section>
-
-  <div class="sensores" id="sensores" hidden>
-    <div class="sensores-in">
-      <h2 class="titulo"><span class="jp">計器</span> Todos os sensores <small id="sensFonte">atual / mín / máx</small>
-        <button class="btn" id="btnFechar" type="button">FECHAR <i>閉</i></button></h2>
-      <input class="busca" id="busca" type="search" placeholder="filtrar (ex.: core, fan, ssd)" autocomplete="off">
-      <div class="sens-lista" id="sensLista"></div>
-    </div>
-  </div>
-
-  <div class="sessoes" id="sessoes" hidden>
-    <div class="sessoes-in">
-      <h2 class="titulo"><span class="jp">記録</span> Sessões de jogo <small id="sesInfo"></small>
-        <button class="btn" id="btnFecharSes" type="button">FECHAR <i>閉</i></button></h2>
+    <section class="tela tela-sessoes" id="telaSessoes" data-tela="1" aria-label="Sessões de jogo">
+      <h2 class="titulo"><span class="jp">記録</span> Sessões de jogo <small id="sesInfo"></small></h2>
       <div class="ses-corpo">
         <aside class="ses-lado">
           <div class="ses-jogos" id="sesJogos"></div>
@@ -111,6 +118,15 @@
           <p class="ses-vazio">Nenhuma sessão ainda. Uma sessão começa quando um jogo fica 30 s com FPS na tela.</p>
         </article>
       </div>
+    </section>
+  </div>
+
+  <div class="sensores" id="sensores" hidden>
+    <div class="sensores-in">
+      <h2 class="titulo"><span class="jp">計器</span> Todos os sensores <small id="sensFonte">atual / mín / máx</small>
+        <button class="btn" id="btnFechar" type="button">FECHAR <i>閉</i></button></h2>
+      <input class="busca" id="busca" type="search" placeholder="filtrar (ex.: core, fan, ssd)" autocomplete="off">
+      <div class="sens-lista" id="sensLista"></div>
     </div>
   </div>
 

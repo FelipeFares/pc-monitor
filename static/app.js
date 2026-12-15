@@ -293,6 +293,7 @@ function render(s) {
   $("disco").innerHTML = dsk.join("<br>");
 
   baterias(s.baterias);
+  verOcioso(s);
 
   /* placa de status */
   const p = $("plate");
@@ -578,6 +579,122 @@ function desenharSessao(canvas, pts) {
 }
 
 $("sesLista").addEventListener("click", (e) => { const li = e.target.closest("li[data-id]"); if (li) abrirSessao(+li.dataset.id); });
-$("btnSessoes").onclick = () => { $("sessoes").hidden = false; puxarSessoes(); sesTimer = setInterval(puxarSessoes, 10000); };
-$("btnFecharSes").onclick = () => { $("sessoes").hidden = true; clearInterval(sesTimer); };
-addEventListener("resize", () => { if (!$("sessoes").hidden && sesSel != null) abrirSessao(sesSel, true); });
+
+/* ---------------------------------------------------------- telas */
+/* As telas ficam lado a lado num contêiner com scroll-snap: desliza com o dedo ou toca na aba. */
+const telas = $("telas");
+let telaAtual = 0;
+function irTela(i, suave = true) {
+  const alvo = i * telas.clientWidth;
+  if (i !== telaAtual) mudouTela(i);
+  telas.scrollTo({ left: alvo, behavior: suave ? "smooth" : "auto" });
+  // garantia: se a animação não terminar (aba em segundo plano, economia de energia), pula direto
+  if (suave) setTimeout(() => { if (Math.abs(telas.scrollLeft - alvo) > 2) telas.scrollLeft = alvo; }, 700);
+}
+function mudouTela(i) {
+  telaAtual = i;
+  document.querySelectorAll("#abas [data-ir]").forEach((b) => b.setAttribute("aria-current", String(+b.dataset.ir === i)));
+  if (i === 1) { puxarSessoes(); sesTimer = sesTimer || setInterval(puxarSessoes, 10000); }
+  else { clearInterval(sesTimer); sesTimer = null; }
+}
+$("abas").addEventListener("click", (e) => { const b = e.target.closest("[data-ir]"); if (b) irTela(+b.dataset.ir); });
+telas.addEventListener("scroll", () => {
+  const i = Math.round(telas.scrollLeft / Math.max(1, telas.clientWidth));
+  if (i !== telaAtual) mudouTela(i);
+}, { passive: true });
+addEventListener("resize", () => {
+  irTela(telaAtual, false);
+  if (telaAtual === 1 && sesSel != null) abrirSessao(sesSel, true);
+});
+
+/* ---------------------------------------------------------- modo ocioso */
+/* Sem jogo há 2 min, a tela Jogo vira relógio + resumo do PC + servidor + última sessão.
+   Um jogo na tela volta ao painel completo (e para a tela Jogo). */
+const OCIOSO_MS = 2 * 60 * 1000;
+let ultimoJogo = Date.now(), ocioso = false, completoAte = 0, ultimaPuxada = 0;
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+function verOcioso(s) {
+  const agora = Date.now();
+  if (s.fps && s.fps.fps != null) ultimoJogo = agora;
+  const deve = agora - ultimoJogo > OCIOSO_MS && agora > completoAte;
+  if (deve !== ocioso) {
+    ocioso = deve;
+    $("ocioso").hidden = !deve;
+    $("telaJogo").toggleAttribute("data-ocioso", deve);
+    if (deve) ultimaPuxada = 0;
+    else {
+      if (s.fps && s.fps.fps != null) irTela(0);
+      requestAnimationFrame(() => { draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu); drawFps($("cFps"), hist.fps); });
+    }
+  }
+  if (ocioso) renderOcioso(s);
+}
+$("btnCompleto").onclick = () => { completoAte = Date.now() + 10 * 60 * 1000; ultimoJogo = 0; verOcioso({}); };
+
+function quando(t) {
+  const d = new Date(t * 1000), hoje = new Date(), ontem = new Date(Date.now() - 86400000);
+  const hm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === hoje.toDateString()) return `hoje ${hm}`;
+  if (d.toDateString() === ontem.toDateString()) return `ontem ${hm}`;
+  return `${String(d.getDate()).padStart(2, "0")} ${MESES[d.getMonth()]} ${hm}`;
+}
+
+function renderOcioso(s) {
+  const d = new Date(), g = s.gpu || {}, c = s.cpu || {}, m = s.mem || {};
+  $("ocHora").textContent = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  $("ocData").textContent = `${DIAS[d.getDay()]}, ${d.getDate()} de ${MESES[d.getMonth()]}`;
+  const cls = (v, lim) => (v == null ? "" : v >= lim.hot ? "quente" : v >= lim.warm ? "morno" : "");
+  $("ocPc").innerHTML = [
+    `GPU <b class="${cls(g.temp, LIM.gpu)}">${fmt(g.temp)}°</b> ${fmt(g.util)}%`,
+    `CPU <b class="${cls(c.temp, LIM.cpu)}">${fmt(c.temp)}°</b> ${fmt(c.util)}%`,
+    `RAM <b>${fmt(m.used, 1)}</b>/${fmt(m.total, 0)} GB`,
+    `REDE <b>${fmt(s.net?.rx, 1)}</b> Mb/s`,
+  ].map((x) => `<span>${x}</span>`).join("");
+  servidor(s.g5);
+  if (Date.now() - ultimaPuxada > 60000) { ultimaPuxada = Date.now(); ultimaSessao(); }
+}
+
+function servidor(g) {
+  const el = $("ocG5");
+  el.hidden = !g;
+  if (!g) return;
+  const ct = g.containers || {}, tor = g.torrent || {}, baix = (tor.baixando || []).length;
+  const ok = g.online && !(ct.parados || []).length && !g.foraDoAr.length;
+  const n = (k, v, un, cl = "") => `<div><span class="k">${k}</span><b class="${cl}">${v}${un ? `<small>${un}</small>` : ""}</b></div>`;
+  const tc = g.temp == null ? "" : g.temp >= 80 ? "quente" : g.temp >= 65 ? "morno" : "";
+  el.innerHTML = `
+    <div class="oc-tit"><span class="jp">サーバー</span>${esc(g.nome || "Servidor")}
+      <small class="${ok ? "ok" : "mal"}">${!g.online ? "SEM RESPOSTA" : ok ? "NO AR" : "PROBLEMA"}</small></div>
+    ${g.online ? `
+    <div class="oc-num">
+      ${n("TEMP", fmt(g.temp), "°C", tc)}${n("CPU", fmt(g.cpu), "%")}
+      ${n("CONTAINERS", `${fmt(ct.rodando)}/${fmt(ct.total)}`, "", (ct.parados || []).length ? "quente" : "")}
+    </div>
+    <div class="oc-linha">serviços: ${g.foraDoAr.length ? `<span class="mal">fora: ${esc(g.foraDoAr.join(", "))}</span>` : "<b>todos no ar</b>"}</div>
+    ${Object.entries(g.discos || {}).map(([nm, pct]) => `<div class="oc-disco"><span>${esc(nm)}</span><span class="bar"><i style="width:${pct || 0}%;background:${pct >= 90 ? "var(--alert)" : pct >= 75 ? "var(--accent)" : "var(--mint)"}"></i></span><em>${fmt(pct)}%</em></div>`).join("")}
+    <div class="oc-linha">torrent: ${baix ? `<b>${baix} baixando</b> · ↓ ${fmt((tor.down_kbs || 0) / 1024, 1)} MB/s` : "nada baixando"}${tor.tl ? ` · ${fmt(tor.tl.semeando)} semeando` : ""}</div>`
+    : `<p class="oc-vazio">O portal do servidor não responde há ${g.idade != null ? dur(g.idade) : "algum tempo"}.</p>`}`;
+}
+
+async function ultimaSessao() {
+  let L;
+  try { L = await (await fetch("/api/sessoes", { cache: "no-store" })).json(); } catch (e) { return; }
+  const x = (L.sessoes || []).find((v) => !v.aoVivo);
+  const el = $("ocUltima");
+  if (!x) { el.innerHTML = `<div class="oc-tit"><span class="jp">前回</span>Última sessão</div><p class="oc-vazio">Nenhuma sessão de jogo ainda.</p>`; el.dataset.id = ""; return; }
+  el.dataset.id = x.id;
+  const cl = (v, lim) => (v == null ? "" : v >= lim.hot ? "quente" : v >= lim.warm ? "morno" : "");
+  const n = (k, v, un, c = "") => `<div><span class="k">${k}</span><b class="${c}">${v}${un ? `<small>${un}</small>` : ""}</b></div>`;
+  el.innerHTML = `
+    <div class="oc-tit"><span class="jp">前回</span>Última sessão</div>
+    <div class="oc-jogo">${esc(x.jogo)}</div>
+    <div class="oc-linha">${quando(x.inicio)} · ${dur(x.dur)}</div>
+    <div class="oc-num">
+      ${n("FPS MÉDIO", fmt(x.fps_med))}${n("1% LOW", fmt(x.fps_low1))}${n("GPU MÁX", fmt(x.gpu_tmax), "°", cl(x.gpu_tmax, LIM.gpu))}
+      ${n("CPU MÁX", fmt(x.cpu_tmax), "°", cl(x.cpu_tmax, LIM.cpu))}${n("ENERGIA", x.wh != null ? (x.wh / 1000).toFixed(2).replace(".", ",") : "--", "kWh")}${x.custo != null ? n("CUSTO", reais(x.custo)) : ""}
+    </div>
+    <div class="oc-linha">toque para ver a sessão</div>`;
+}
+$("ocUltima").addEventListener("click", () => { const id = +$("ocUltima").dataset.id; if (!id) return; sesSel = id; irTela(1); });
