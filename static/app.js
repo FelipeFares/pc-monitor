@@ -219,7 +219,6 @@ let falhas = 0, cpuPowerMax = 65;
 function render(s) {
   const g = s.gpu || {}, c = s.cpu || {}, hw = s.hw || {}, m = s.mem || {};
   $("aviso").hidden = !!s.hwinfo;
-  $("spec").textContent = [c.name, g.name, m.total && `${Math.round(m.total)} GB`, "Windows"].filter(Boolean).join(" · ");
 
   /* GPU */
   $("gpuNome").textContent = `${g.name || "--"} · ${g.pstate || ""}`;
@@ -386,7 +385,7 @@ tick();
 
 /* relógio */
 function relogio() {
-  $("relogio").textContent = new Date().toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(/\./g, "");
+  $("relogio").textContent = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")} ${["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][d.getMonth()]} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`; })();
 }
 relogio(); setInterval(relogio, 10000);
 addEventListener("resize", () => { draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu); drawFps($("cFps"), hist.fps); });

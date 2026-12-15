@@ -35,9 +35,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 /* ---------- topo ---------- */
 .topo{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:.55rem;border-bottom:1px solid var(--border-soft);position:relative}
 .topo::after{content:"";position:absolute;left:0;bottom:-1px;width:7rem;height:2px;background:var(--accent)}
-.marca{display:flex;align-items:center;gap:.8rem;min-width:0}
+.marca{display:flex;align-items:center;gap:.8rem;min-width:0;flex:1 1 auto}
+.marca > div{min-width:0}
 .logo{flex:none;width:2.9rem;height:2.9rem;display:grid;place-items:center;background:var(--accent);color:var(--bg);font-family:var(--display);font-size:1.75rem;clip-path:polygon(0 0,100% 0,100% 78%,78% 100%,0 100%)}
-h1{font-family:var(--display);font-weight:400;font-size:2.15rem;line-height:1;text-transform:uppercase;letter-spacing:.02em;white-space:nowrap}
+h1{font-family:var(--display);font-weight:400;font-size:clamp(1.5rem,2.7vw,2.15rem);line-height:1;text-transform:uppercase;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 h1 span{color:var(--accent)}
 .marca p{margin-top:.2rem;font-family:var(--mono);font-size:.78rem;color:var(--muted);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .marca p .jp{font-size:.8rem;margin-right:.35rem}
