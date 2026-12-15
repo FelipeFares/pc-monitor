@@ -27,6 +27,7 @@
       <nav class="abas" id="abas" aria-label="Telas">
         <button type="button" data-ir="0" aria-current="true">JOGO <i>戦闘</i></button>
         <button type="button" data-ir="1">SESSÕES <i>記録</i></button>
+        <button type="button" data-ir="2">CONTROLES <i>操作</i></button>
       </nav>
       <button class="btn" id="btnSensores" type="button">SENSORES <i>計器</i></button>
       <button class="btn" id="btnJogo" type="button">MODO JOGO <i>全画面</i></button>
@@ -50,6 +51,7 @@
       </div>
       <div class="oc-g5 tile" id="ocG5" hidden></div>
       <div class="oc-ultima tile" id="ocUltima"></div>
+      <div class="oc-midia tile midia" id="ocMidia" hidden></div>
     </section>
 
     <main class="unidades" id="unidades">
@@ -119,7 +121,56 @@
         </article>
       </div>
     </section>
+
+    <section class="tela tela-controles" id="telaControles" data-tela="2" aria-label="Controles">
+      <h2 class="titulo"><span class="jp">操作</span> Controles <small id="ctlInfo"></small></h2>
+      <div class="ctl-off" id="ctlOff" hidden>
+        <b>CONTROLES DESLIGADOS</b> — para o tablet poder mexer no PC, coloque
+        <code>"controles": {"ligado": true}</code> no <code>config.local.json</code>, ao lado do <code>server.py</code>.
+      </div>
+      <div class="ctl-grade">
+        <div class="tile midia ctl-midia" id="ctlMidia"></div>
+        <div class="tile ctl-vol">
+          <span class="k">VOLUME DO PC <i>音量</i></span>
+          <div class="vol-linha">
+            <button class="btn-ico" type="button" data-acao="volume" data-passo="-5" aria-label="baixar volume">−</button>
+            <b class="vol-num" id="volNum">--</b>
+            <button class="btn-ico" type="button" data-acao="volume" data-passo="5" aria-label="subir volume">+</button>
+            <button class="btn ctl-mudo" id="btnMudo" type="button" data-acao="mudo">MUDO <i>消音</i></button>
+          </div>
+          <input class="vol-barra" id="volBarra" type="range" min="0" max="100" step="1" aria-label="volume">
+        </div>
+        <div class="tile ctl-energia">
+          <span class="k">PLANO DE ENERGIA <i>電源</i></span>
+          <div class="ctl-par">
+            <button class="ctl-grande" id="btnDesempenho" type="button" data-acao="energia" data-valor="desempenho">DESEMPENHO<small id="nomeDesempenho"></small></button>
+            <button class="ctl-grande" id="btnEquilibrado" type="button" data-acao="energia" data-valor="equilibrado">EQUILIBRADO<small id="nomeEquilibrado"></small></button>
+          </div>
+        </div>
+        <div class="tile ctl-clipe">
+          <span class="k">CLIPE <i>録画</i></span>
+          <button class="ctl-grande" type="button" data-acao="clipe">● SALVAR CLIPE<small>Instant Replay da NVIDIA (Alt+F10)</small></button>
+        </div>
+        <div class="tile ctl-jogo">
+          <span class="k">JOGO TRAVOU? <i>強制終了</i></span>
+          <button class="ctl-grande perigo" id="btnFecharJogo" type="button" disabled>FECHAR JOGO<small id="fecharNome">nenhum jogo na tela</small></button>
+        </div>
+      </div>
+    </section>
   </div>
+
+  <div class="confirma" id="confirma" hidden role="alertdialog" aria-labelledby="confTitulo">
+    <div class="confirma-caixa">
+      <div class="alarme-kanji">確認</div>
+      <h2 id="confTitulo">TEM CERTEZA?</h2>
+      <p id="confTexto"></p>
+      <div class="ctl-par">
+        <button class="ctl-grande" id="confNao" type="button">CANCELAR</button>
+        <button class="ctl-grande perigo" id="confSim" type="button">FECHAR</button>
+      </div>
+    </div>
+  </div>
+  <div class="aviso-rapido" id="avisoRapido" hidden></div>
 
   <div class="sensores" id="sensores" hidden>
     <div class="sensores-in">
