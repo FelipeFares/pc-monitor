@@ -134,6 +134,21 @@ A terceira tela deixa o tablet mexer no PC:
 - **Volume do PC:** − / +, barra e mudo.
 - **Plano de energia:** Desempenho (o *Desempenho Máximo/Ultimate* ou, se não houver, o *Alto desempenho*)
   e Equilibrado. O ativo fica aceso.
+- **Ventoinhas do gabinete:** Padrão e Máximo. Enquanto ninguém aperta, quem manda é a placa-mãe. Ao
+  apertar, o painel assume as ventoinhas da placa (as da GPU continuam por conta da placa de vídeo) e
+  segue a própria curva até o PC reiniciar. Isso porque, em muitas placas, a curva da BIOS não volta
+  sozinha depois que um programa mexe nas ventoinhas.
+  - **Padrão:** a 1ª ventoinha (normalmente o CPU_FAN) segue a temperatura da CPU, de 35% a 100%.
+    As outras seguem a maior entre CPU e GPU, de 60% a 100%.
+  - **Máximo:** tudo a 100%.
+  - **Segurança:** se a temperatura parar de chegar, tudo vai a 100%. A velocidade sobe na hora e desce
+    devagar. Se o painel fechar, as ventoinhas ficam na última velocidade até ele abrir de novo
+    (ele volta ao mesmo modo) ou até o PC reiniciar.
+  - **Ajuste fino** (opcional) no `config.local.json`. A chave é o *id* do controle no LibreHardwareMonitor;
+    `fonte` pode ser `cpu`, `gpu` ou `max`; `curva` são pares `[°C, %]`:
+    ```json
+    "ventoinhas": {"lista": {"/lpc/nct6798d/0/control/0": {"nome": "CPU", "fonte": "cpu", "curva": [[0,35],[70,60],[88,100]]}}}
+    ```
 - **Salvar clipe:** aperta Alt+F10 no PC, o atalho do Instant Replay da NVIDIA. Ligue o Instant Replay no
   NVIDIA app (Alt+Z → Gravar) para funcionar.
 - **Fechar jogo:** fecha à força o jogo que aparece no quadro de FPS, depois de confirmar. Programas do
@@ -201,6 +216,7 @@ iniciar.vbs                   inicia o servidor escondido (é o que o atalho do 
 server.py                     servidor (porta 8090): coleta os dados e entrega a página
 sessoes.py                    detecta as sessões de jogo e guarda o histórico
 controles.py                  controles do PC, mídia do Windows e Jellyfin
+ventoinhas.py                 curva das ventoinhas do gabinete (Padrão/Máximo)
 ferramentas/midia.ps1         ajudante: lê e controla a mídia e o volume do Windows
 dados/                        histórico das sessões (criado na primeira vez; não vai para o GitHub)
 static/                       a página: index.html, style.css, app.js, fontes, ícones, manifest, service worker

@@ -810,6 +810,14 @@ function ctlRender(s) {
   $("btnDesempenho").setAttribute("aria-pressed", String(en.ativo === "desempenho"));
   $("btnEquilibrado").setAttribute("aria-pressed", String(en.ativo === "equilibrado"));
 
+  const v = ctl.ventoinhas || { modo: "bios", lista: [] };
+  $("btnVentPadrao").setAttribute("aria-pressed", String(v.modo !== "maximo"));
+  $("btnVentMax").setAttribute("aria-pressed", String(v.modo === "maximo"));
+  $("ventPadraoTxt").textContent = v.modo === "bios" ? "curva da placa" : "curva do painel";
+  const nums = (v.lista || []).filter((f) => f.alvo != null).map((f) => `${f.nome.replace(/^Fan #/, "#")} ${Math.round(f.alvo)}%`);
+  $("ventInfo").textContent = v.erro ? "erro: " + v.erro : nums.length ? nums.join(" · ") : v.modo === "bios" ? "a placa-mãe controla" : "assumindo…";
+  $("ventInfo").classList.toggle("erro", !!v.erro);
+
   const j = ctl.jogo;
   $("btnFecharJogo").disabled = !j;
   $("fecharNome").textContent = j ? j.app : "nenhum jogo na tela";
