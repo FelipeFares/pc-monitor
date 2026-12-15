@@ -24,6 +24,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 import controles
+from ventoinhas import Ventoinhas
 from sessoes import Sessoes
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -649,7 +650,7 @@ class Alertas:
 
 
 # --------------------------------------------------------------------- amostragem
-def sampler(gpu, fps, g5, sessoes, win, jf):
+def sampler(gpu, fps, g5, sessoes, win, jf, ven):
     alertas = Alertas()
     ultima_limpeza = time.time()
     q = Pdh()
@@ -745,6 +746,7 @@ def sampler(gpu, fps, g5, sessoes, win, jf):
             "ligado": ligado,
             "energia": controles.energia_snapshot() if ligado else None,
             "jogo": {"app": fps.exe_atual, "pid": fps.pid_atual} if fps.pid_atual else None,
+            "ventoinhas": ven.snapshot() if ligado else None,
         }
         with state_lock:
             state.clear()
@@ -843,6 +845,9 @@ class Handler(SimpleHTTPRequestHandler):
             return "clipe pedido (Alt+F10)"
         if acao == "energia":
             return "plano: " + controles.trocar_plano("desempenho" if valor == "desempenho" else "equilibrado")
+        if acao == "ventoinhas":
+            self.ven.mudar("maximo" if valor == "maximo" else "curva")
+            return "ventoinhas no máximo" if valor == "maximo" else "ventoinhas na curva do painel"
         if acao == "fechar_jogo":
             pid, exe = self.fps.pid_atual, self.fps.exe_atual
             if not pid or int(valor or 0) != pid:
@@ -875,7 +880,14 @@ def main():
     Handler.jf = jf = controles.Jellyfin(config)
     jf.start()
     Handler.fps = fps
-    threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes, win, jf), daemon=True).start()
+
+    def temperaturas():
+        with state_lock:
+            s = state
+            return (s.get("cpu") or {}).get("temp"), (s.get("gpu") or {}).get("temp")
+    Handler.ven = ven = Ventoinhas(os.path.join(ROOT, "dados"), config, temperaturas)
+    ven.start()
+    threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes, win, jf, ven), daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print(f"PC Monitor em http://0.0.0.0:{args.port}")
     srv.serve_forever()
