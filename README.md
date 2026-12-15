@@ -105,9 +105,24 @@ GitHub e pode guardar endereços da sua rede e chaves de API.
 - **`g5`**: `url` de um `status.json` de um servidor de casa, no formato do portal G5
   (`containers.parados`, `servicos`, `discos.*.uso_pct`). Sem URL, esses alertas não existem.
 
+## Telas e modo ocioso
+
+O painel tem duas telas, lado a lado: **JOGO** e **SESSÕES**. Troque deslizando o dedo para o lado ou
+tocando nas abas do topo.
+
+Sem jogo na tela há **2 minutos**, a tela JOGO entra no **modo ocioso**: relógio grande, resumo do PC
+(temperaturas, uso, RAM, rede), baterias, o cartão do servidor de casa (se configurado) e a última sessão
+de jogo. Tocar na última sessão abre o histórico dela. Quando um jogo aparece, o painel completo volta
+sozinho, já na tela JOGO. Para entrar no modo ocioso na hora, toque na **data do topo** (toque de novo para sair). O botão
+**PAINEL COMPLETO** mostra os números de tudo por 10 minutos mesmo sem jogo.
+
+**Servidor de casa:** com `g5.url` no `config.local.json` apontando para um `status.json` (veja Alarme),
+o cartão mostra se ele está no ar, temperatura, CPU, containers rodando, serviços fora do ar, uso dos
+discos e torrents. `g5.nome` é o nome que aparece no cartão.
+
 ## Sessões de jogo
 
-O botão **SESSÕES** abre o histórico. Cada jogo vira uma sessão:
+A aba **SESSÕES** (ou deslizar a tela para a esquerda) mostra o histórico. Cada jogo vira uma sessão:
 
 - **começa** quando o mesmo jogo fica 30 s com FPS na tela;
 - **termina** quando o jogo some por 2 minutos, então alt-tab e telas de carregamento não cortam a sessão;
