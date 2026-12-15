@@ -5,7 +5,18 @@ temperatura, uso, clocks e consumo da **GPU** e da **CPU**, **FPS** do jogo, RAM
 ventoinhas, SSDs, rede e disco. Visual inspirado em Evangelion (laranja e verde, kanji, cantoneiras),
 pensado para tablet **deitado** (testado no Galaxy Tab S9 FE).
 
-![telas](docs/painel.jpg)
+![Tela JOGO: GPU, CPU, FPS, ventoinhas, rede, disco e baterias](docs/tela-jogo.jpg)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/tela-ocioso.jpg" alt="Modo ocioso"><br><b>Modo ocioso</b>: relógio, servidor, última sessão e o que está tocando</td>
+<td width="50%"><img src="docs/tela-sessoes.jpg" alt="Sessões de jogo"><br><b>Sessões</b>: FPS médio, 1% low, temperaturas, energia e custo de cada jogatina</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/tela-controles.jpg" alt="Controles"><br><b>Controles</b>: mídia, volume, plano de energia, ventoinhas, clipe e fechar jogo</td>
+<td width="50%"><img src="docs/tela-retrato.jpg" alt="Tablet em pé" width="60%"><br><b>Tablet em pé</b>: o painel se reorganiza na vertical</td>
+</tr>
+</table>
 
 ## Download
 
