@@ -127,3 +127,9 @@ TERCEIROS.md                  licenças dos programas e fontes incluídos
 | FPS diz "nenhum jogo na tela" com o jogo aberto | O jogo precisa estar em foco. Se o executável estiver em `FPS_IGNORE`, tire de lá. |
 | A tela do tablet apaga | Veja se o botão TELA ACESA está verde, ou instale como app (seção acima). |
 | Parar o painel | Gerenciador de Tarefas → `pythonw.exe` (ou `desinstalar.ps1`). |
+
+## Licença
+
+O código deste projeto está sob a licença [MIT](LICENSE): pode usar, copiar, modificar e distribuir,
+mantendo o aviso de copyright. Os programas e as fontes de terceiros têm licenças próprias,
+listadas em [TERCEIROS.md](TERCEIROS.md).

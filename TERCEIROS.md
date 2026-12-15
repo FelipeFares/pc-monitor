@@ -17,4 +17,4 @@ Conferência dos binários baixados (SHA-256, igual ao publicado no GitHub de ca
 - `PresentMon-2.6.1-x64.exe` (salvo como `PresentMon/PresentMon.exe`): `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a`.
   Assinatura digital: Intel Corporation.
 
-O restante (`server.py`, `static/`, scripts e ícones) foi feito para este projeto.
+O restante (`server.py`, `static/`, scripts e ícones) foi feito para este projeto e está sob a licença MIT (arquivo `LICENSE`).
