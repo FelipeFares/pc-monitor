@@ -300,7 +300,76 @@ function render(s) {
   if (gh === "hot" || ch === "hot") { p.dataset.tone = "alert"; p.innerHTML = "TEMP. ALTA <i>警告</i>"; }
   else if (gh === "warm" || ch === "warm") { p.dataset.tone = "warn"; p.innerHTML = "ATENÇÃO <i>注意</i>"; }
   else { p.dataset.tone = "ok"; p.innerHTML = "TUDO NO AR <i>稼働</i>"; }
+  if ((s.alertas || []).length && p.dataset.tone !== "alert") { p.dataset.tone = "alert"; p.innerHTML = "ALERTA <i>警報</i>"; }
+
+  alarmes(s.alertas || []);
 }
+
+/* ---------------------------------------------------------- alarme */
+/* O servidor diz quais alertas estão ativos; aqui ficam o som, o pisca e o silêncio.
+   Tocar na tela silencia os alertas mostrados por 5 min (cada um pelo seu id). */
+const SILENCIO_MS = 5 * 60 * 1000;
+let silencio = JSON.parse(localStorage.getItem("silencio") || "{}");
+let alarmeAtivo = [], audio = null, somTimer = null;
+
+function alarmes(lista) {
+  const agora = Date.now();
+  for (const id in silencio) if (silencio[id] < agora) delete silencio[id];
+  alarmeAtivo = lista.filter((a) => !silencio[a.id]);
+  const el = $("alarme");
+  if (!alarmeAtivo.length) { el.hidden = true; pararSom(); return; }
+  el.dataset.nivel = alarmeAtivo.some((a) => a.nivel === "critico") ? "critico" : "aviso";
+  $("alarmeTitulo").textContent = el.dataset.nivel === "critico" ? "ALERTA" : "ATENÇÃO";
+  $("alarmeLista").innerHTML = alarmeAtivo.map((a) => `<li>${esc(a.titulo)}<small>${esc(a.detalhe || "")}</small></li>`).join("");
+  el.hidden = false;
+  tocarSom();
+}
+
+function silenciar() {
+  const ate = Date.now() + SILENCIO_MS;
+  alarmeAtivo.forEach((a) => (silencio[a.id] = ate));
+  localStorage.setItem("silencio", JSON.stringify(silencio));
+  alarmeAtivo = [];
+  $("alarme").hidden = true;
+  pararSom();
+}
+$("alarme").addEventListener("click", silenciar);
+
+/* som sintetizado (sem arquivo): sirene de dois tons; o aviso é um bipe mais calmo */
+function liberarAudio() {
+  if (!audio) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (audio.state === "suspended") audio.resume();
+}
+addEventListener("pointerdown", liberarAudio, { passive: true });
+
+function bip(freq, ini, dur, vol) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = "square"; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, ini);
+  g.gain.linearRampToValueAtTime(vol, ini + 0.01);
+  g.gain.setValueAtTime(vol, ini + dur - 0.03);
+  g.gain.linearRampToValueAtTime(0, ini + dur);
+  o.connect(g).connect(audio.destination);
+  o.start(ini); o.stop(ini + dur + 0.02);
+}
+
+function cicloSom() {
+  if (!audio || audio.state !== "running") { $("alarmeSom").hidden = false; return; }
+  $("alarmeSom").hidden = true;
+  const t = audio.currentTime + 0.02;
+  if ($("alarme").dataset.nivel === "critico") {
+    for (let i = 0; i < 4; i++) bip(i % 2 ? 740 : 988, t + i * 0.22, 0.2, 0.12);
+  } else {
+    bip(880, t, 0.12, 0.08); bip(880, t + 0.2, 0.12, 0.08);
+  }
+}
+
+function tocarSom() {
+  if (somTimer) return;
+  cicloSom();
+  somTimer = setInterval(cicloSom, 1600);
+}
+function pararSom() { clearInterval(somTimer); somTimer = null; }
 
 async function tick() {
   try {

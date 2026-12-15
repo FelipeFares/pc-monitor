@@ -74,7 +74,36 @@ O Chrome só instala sites com https, mas uma opção dele libera um endereço d
 | GPU | a partir de 75 °C | a partir de 83 °C |
 | CPU | a partir de 80 °C | a partir de 90 °C |
 
-Para mudar, edite a linha `const LIM = ...` no começo de `static/app.js`.
+Essas cores são só visuais. Para as cores, edite a linha `const LIM = ...` no começo de `static/app.js`.
+
+### Alarme (som + tela piscando)
+
+Quando algo passa do limite, a tela inteira pisca em vermelho, com faixas de perigo, e toca uma sirene.
+Para avisos mais leves, como bateria, a tela pisca em laranja e o bipe é mais calmo.
+**Toque na tela para silenciar**: os alertas mostrados ficam quietos por 5 minutos. Um alerta novo toca de novo.
+O alarme dispara com:
+
+| Alerta | Padrão |
+|---|---|
+| GPU quente | 83 °C ou mais (some abaixo de 80 °C) |
+| CPU quente | 90 °C ou mais (some abaixo de 87 °C) |
+| GPU limitada por temperatura | 10 segundos seguidos |
+| Bateria de mouse, teclado, controle ou fone (com o BatteryHub) | 15% ou menos, fora do carregador |
+| Servidor de casa (opcional, veja abaixo) | sem resposta por 45 s, container parado, serviço fora do ar ou disco com 90% ou mais |
+
+O navegador só libera som depois do primeiro toque na página. Até lá, o alarme só pisca e avisa
+"toque uma vez na tela para liberar o som".
+
+### Configuração local (`config.local.json`)
+
+Para mudar os limites, copie `config.exemplo.json` para `config.local.json`, na mesma pasta do `server.py`,
+e edite. O painel lê as mudanças sozinho, sem reiniciar. O `config.local.json` é seu: ele não vai para o
+GitHub e pode guardar endereços da sua rede e chaves de API.
+
+- **`alertas`**: os limites da tabela acima (`gpu_temp`, `cpu_temp`, `bateria`, `gpu_termico_s`, `g5_disco`)
+  e a `folga` em °C para o alerta de temperatura sumir.
+- **`g5`**: `url` de um `status.json` de um servidor de casa, no formato do portal G5
+  (`containers.parados`, `servicos`, `discos.*.uso_pct`). Sem URL, esses alertas não existem.
 
 ## De onde vêm os dados
 
@@ -114,6 +143,7 @@ LibreHardwareMonitor/         LibreHardwareMonitor v0.9.6 (já configurado)
 PresentMon/                   PresentMon 2.6.1 (Intel)
 docs/                         capturas de tela
 extras/                       configuração padrão do LibreHardwareMonitor (o instalador copia se faltar)
+config.exemplo.json           modelo do config.local.json (limites dos alertas, servidor de casa)
 TERCEIROS.md                  licenças dos programas e fontes incluídos
 ```
 
