@@ -293,6 +293,7 @@ function render(s) {
   $("disco").innerHTML = dsk.join("<br>");
 
   baterias(s.baterias);
+  ultimoStats = s;
   verOcioso(s);
 
   /* placa de status */
@@ -386,7 +387,7 @@ tick();
 
 /* relógio */
 function relogio() {
-  $("relogio").textContent = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")} ${["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][d.getMonth()]} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`; })();
+  $("relogioTxt").textContent = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")} ${["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][d.getMonth()]} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`; })();
 }
 relogio(); setInterval(relogio, 10000);
 addEventListener("resize", () => { draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu); drawFps($("cFps"), hist.fps); });
@@ -611,27 +612,36 @@ addEventListener("resize", () => {
 /* Sem jogo há 2 min, a tela Jogo vira relógio + resumo do PC + servidor + última sessão.
    Um jogo na tela volta ao painel completo (e para a tela Jogo). */
 const OCIOSO_MS = 2 * 60 * 1000;
-let ultimoJogo = Date.now(), ocioso = false, completoAte = 0, ultimaPuxada = 0;
+let ultimoJogo = Date.now(), ocioso = false, completoAte = 0, ultimaPuxada = 0, forcado = false, tinhaJogo = false, ultimoStats = null;
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 function verOcioso(s) {
-  const agora = Date.now();
-  if (s.fps && s.fps.fps != null) ultimoJogo = agora;
-  const deve = agora - ultimoJogo > OCIOSO_MS && agora > completoAte;
+  const agora = Date.now(), temJogo = !!(s.fps && s.fps.fps != null);
+  if (temJogo) ultimoJogo = agora;
+  if (temJogo && !tinhaJogo) forcado = false;   // um jogo novo sempre traz o painel completo
+  if (s.fps) tinhaJogo = temJogo;
+  const deve = forcado || (agora - ultimoJogo > OCIOSO_MS && agora > completoAte);
   if (deve !== ocioso) {
     ocioso = deve;
     $("ocioso").hidden = !deve;
     $("telaJogo").toggleAttribute("data-ocioso", deve);
-    if (deve) ultimaPuxada = 0;
+    $("relogio").setAttribute("aria-pressed", String(deve));
+    if (deve) { ultimaPuxada = 0; if (ultimoStats) renderOcioso(ultimoStats); }
     else {
-      if (s.fps && s.fps.fps != null) irTela(0);
+      if (temJogo) irTela(0);
       requestAnimationFrame(() => { draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu); drawFps($("cFps"), hist.fps); });
     }
   }
   if (ocioso) renderOcioso(s);
 }
-$("btnCompleto").onclick = () => { completoAte = Date.now() + 10 * 60 * 1000; ultimoJogo = 0; verOcioso({}); };
+function painelCompleto() { forcado = false; completoAte = Date.now() + 10 * 60 * 1000; ultimoJogo = 0; verOcioso({}); }
+$("btnCompleto").onclick = painelCompleto;
+// a data do topo é o botão do modo ocioso: entra na hora (e sai, se já estiver nele)
+$("relogio").onclick = () => {
+  if (ocioso) return painelCompleto();
+  forcado = true; completoAte = 0; irTela(0); verOcioso(ultimoStats || {});
+};
 
 function quando(t) {
   const d = new Date(t * 1000), hoje = new Date(), ontem = new Date(Date.now() - 86400000);

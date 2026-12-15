@@ -113,7 +113,8 @@ tocando nas abas do topo.
 Sem jogo na tela há **2 minutos**, a tela JOGO entra no **modo ocioso**: relógio grande, resumo do PC
 (temperaturas, uso, RAM, rede), baterias, o cartão do servidor de casa (se configurado) e a última sessão
 de jogo. Tocar na última sessão abre o histórico dela. Quando um jogo aparece, o painel completo volta
-sozinho, já na tela JOGO. O botão **PAINEL COMPLETO** mostra os números de tudo por 10 minutos mesmo sem jogo.
+sozinho, já na tela JOGO. Para entrar no modo ocioso na hora, toque na **data do topo** (toque de novo para sair). O botão
+**PAINEL COMPLETO** mostra os números de tudo por 10 minutos mesmo sem jogo.
 
 **Servidor de casa:** com `g5.url` no `config.local.json` apontando para um `status.json` (veja Alarme),
 o cartão mostra se ele está no ar, temperatura, CPU, containers rodando, serviços fora do ar, uso dos
