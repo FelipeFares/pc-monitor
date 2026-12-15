@@ -1,0 +1,129 @@
+﻿# PC Monitor — Central de Combate
+
+Painel de telemetria do PC para deixar aberto num **tablet ou celular** enquanto você joga:
+temperatura, uso, clocks e consumo da **GPU** e da **CPU**, **FPS** do jogo, RAM, VRAM,
+ventoinhas, SSDs, rede e disco. Visual inspirado em Evangelion (laranja e verde, kanji, cantoneiras),
+pensado para tablet **deitado** (testado no Galaxy Tab S9 FE).
+
+![telas](docs/painel.jpg)
+
+## Download
+
+**Baixe o zip completo na página de [Releases](https://github.com/FelipeFares/pc-monitor/releases/latest)**
+(`PC-Monitor.zip`). Ele já traz o LibreHardwareMonitor e o PresentMon.
+
+O código deste repositório **não** inclui esses dois programas de terceiros.
+Se você clonar o repositório, copie as pastas `LibreHardwareMonitor/` e `PresentMon/` do zip da Release
+ou baixe os dois dos sites oficiais, listados em [TERCEIROS.md](TERCEIROS.md).
+
+## Requisitos
+
+- **Windows 10/11**
+- **Python 3.10+**, instalado em https://www.python.org/downloads/ com a opção **Add python.exe to PATH** marcada.
+  O servidor usa só a biblioteca padrão do Python, então não precisa de `pip install`.
+- **Placa de vídeo NVIDIA** para os dados da GPU (lidos pelo `nvidia-smi`, que vem com o driver).
+  Com GPU AMD ou Intel, o painel funciona, mas o quadro da GPU fica vazio.
+- Tablet ou celular na **mesma rede** do PC.
+
+## Instalação (5 minutos)
+
+1. **Antes de extrair:** botão direito no `.zip` → **Propriedades** → marque **Desbloquear** → OK.
+   Sem isso, o Windows bloqueia os programas que vieram da internet.
+2. Extraia numa pasta **fixa**, por exemplo `C:\PC-Monitor`. Se mover a pasta depois, rode o instalador de novo.
+3. Dois cliques em **`instalar.cmd`**. Ele:
+   - confere o Python e o `nvidia-smi`;
+   - pede permissão de administrador **uma vez** para:
+     - colocar seu usuário no grupo **Usuários de log de desempenho** (*Performance Log Users*), que o leitor de FPS exige;
+     - liberar a porta **8090** no firewall, só para a rede local;
+   - cria o atalho na pasta **Inicializar**, para o painel abrir junto com o Windows;
+   - abre o **LibreHardwareMonitor**: aceite o pedido do Windows e a instalação do driver **PawnIO**, que lê os sensores;
+   - mostra o endereço para abrir no tablet, por exemplo `http://192.168.0.50:8090`.
+4. No LibreHardwareMonitor (ícone perto do relógio): **Options → Run On Windows Startup**.
+5. **Reinicie o Windows** uma vez. A permissão do FPS só passa a valer depois de entrar de novo.
+
+### IP fixo (importante)
+
+O roteador pode trocar o IP do PC a cada reinício, e aí o endereço salvo no tablet para de funcionar.
+Na página do roteador (geralmente http://192.168.0.1 ou http://192.168.1.1), procure **Reserva de DHCP**
+ou **IP fixo** e reserve o IP atual do PC.
+
+## No tablet
+
+- Abra `http://IP-DO-PC:8090` no Chrome.
+- **MODO JOGO**: deixa a página em tela cheia.
+- **TELA ACESA** (verde): a página impede a tela de apagar. Ela toca um vídeo preto, mudo e invisível
+  que cobre a tela por trás do painel, porque o Chrome só respeita vídeos que ocupam mais de 20% da tela.
+  Se ficar laranja piscando, toque em qualquer lugar da página.
+- **SENSORES**: lista todas as leituras do LibreHardwareMonitor, com busca.
+- **PICO SESSÃO → zerar**: zera as temperaturas máximas registradas.
+
+### Abrir como app, em tela cheia de verdade (opcional)
+
+O Chrome só instala sites com https, mas uma opção dele libera um endereço da rede local:
+
+1. No Chrome do tablet, abra `chrome://flags` e procure **Insecure origins treated as secure**.
+2. Escreva `http://IP-DO-PC:8090`, mude para **Enabled** e toque em **Relaunch**.
+3. Abra o painel → ⋮ → **Instalar app**.
+4. Abra pelo ícone **PC Monitor**. Ele abre em tela cheia e deitado, e a tela não apaga, porque o app usa o recurso
+   oficial do navegador para manter a tela acesa.
+
+## Alertas
+
+| | Laranja (atenção) | Vermelho (alerta, piscando) |
+|---|---|---|
+| GPU | a partir de 75 °C | a partir de 83 °C |
+| CPU | a partir de 80 °C | a partir de 90 °C |
+
+Para mudar, edite a linha `const LIM = ...` no começo de `static/app.js`.
+
+## De onde vêm os dados
+
+| Dado | Fonte |
+|---|---|
+| GPU: temperatura, uso, clock, energia, ventoinha, VRAM, limitação (POWER/TÉRMICO) | `nvidia-smi` |
+| CPU: uso, uso por thread · RAM · rede · disco | contadores do Windows |
+| CPU: temperatura, energia, clock dos núcleos P/E, Vcore · ventoinhas da placa-mãe · temperatura dos SSDs · temperatura da memória da GPU | **LibreHardwareMonitor** (incluído) |
+| FPS, 1% low, frametime e nome do jogo | **PresentMon** da Intel (incluído) |
+| Bateria do mouse, teclado, controle e fone sem fio | **BatteryHub** (opcional, não incluído, veja abaixo) |
+
+### Baterias dos dispositivos sem fio (opcional)
+
+Instale o **Wireless Device Battery Monitor (BatteryHub)**:
+https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases
+
+Ele grava o estado das baterias em `%LOCALAPPDATA%\WirelessBattery\status.json`, e o painel lê esse arquivo.
+Com ele aberto, aparece uma faixa **BATERIAS** embaixo dos quadros curtos, com cores:
+verde acima de 40%, laranja até 40%, vermelho piscando até 20%, azul carregando e apagado quando o
+aparelho está dormindo ou desconectado. Sem o BatteryHub, a faixa não aparece.
+
+- O servidor lê o LibreHardwareMonitor pelo servidor web dele em `127.0.0.1:8085`, que só aceita conexões do próprio PC.
+  Se ele estiver fechado, o painel tenta o **HWiNFO64** com *Shared Memory Support* ligado.
+  Na versão gratuita do HWiNFO, esse recurso desliga sozinho depois de 12 horas.
+- O FPS segue o jogo **em foco**. Navegadores, Discord, Steam e similares são ignorados
+  (lista `FPS_IGNORE` em `server.py`).
+
+## Arquivos
+
+```
+instalar.cmd / instalar.ps1   instalador (dois cliques no .cmd)
+desinstalar.ps1               tira o atalho e para o painel
+iniciar.vbs                   inicia o servidor escondido (é o que o atalho do Windows chama)
+server.py                     servidor (porta 8090): coleta os dados e entrega a página
+static/                       a página: index.html, style.css, app.js, fontes, ícones, manifest, service worker
+LibreHardwareMonitor/         LibreHardwareMonitor v0.9.6 (já configurado)
+PresentMon/                   PresentMon 2.6.1 (Intel)
+docs/                         capturas de tela
+extras/                       configuração padrão do LibreHardwareMonitor (o instalador copia se faltar)
+TERCEIROS.md                  licenças dos programas e fontes incluídos
+```
+
+## Problemas comuns
+
+| Sintoma | Solução |
+|---|---|
+| O tablet não abre a página | Confira o IP (`ipconfig`) e se o tablet está na mesma rede. Rode o `instalar.cmd` de novo para recriar a regra do firewall. |
+| Aviso "SENSORES DESLIGADOS" | Abra o LibreHardwareMonitor e ative *Options → Run On Windows Startup*. |
+| FPS diz "sem permissão: reinicie o Windows" | Reinicie: o grupo novo só vale depois de entrar de novo. |
+| FPS diz "nenhum jogo na tela" com o jogo aberto | O jogo precisa estar em foco. Se o executável estiver em `FPS_IGNORE`, tire de lá. |
+| A tela do tablet apaga | Veja se o botão TELA ACESA está verde, ou instale como app (seção acima). |
+| Parar o painel | Gerenciador de Tarefas → `pythonw.exe` (ou `desinstalar.ps1`). |

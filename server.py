@@ -1,0 +1,623 @@
+"""PC Monitor — servidor de telemetria para ver no tablet enquanto joga.
+
+Só usa a biblioteca padrão do Python. Fontes de dados:
+  * nvidia-smi (GPU: temperatura, uso, clocks, energia, ventoinha, VRAM)
+  * contadores do Windows (PDH): uso e clock efetivo da CPU, rede, disco
+  * HWiNFO64 com "Shared Memory Support" ligado (temperatura/energia da CPU,
+    clocks por núcleo, ventoinhas da placa-mãe, SSDs, FPS se houver)
+
+Uso:  python server.py [--port 8090]
+"""
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import json
+import mmap
+import os
+import re
+import struct
+import subprocess
+import threading
+import time
+import urllib.request
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(ROOT, "static")
+INTERVAL = 1.0
+
+state_lock = threading.Lock()
+state = {"ts": 0}
+
+
+# --------------------------------------------------------------------------- PDH
+pdh = ctypes.WinDLL("pdh")
+PDH_FMT_DOUBLE = 0x00000200
+PDH_FMT_NOCAP100 = 0x00008000
+
+
+class PDH_FMT_COUNTERVALUE(ctypes.Structure):
+    _fields_ = [("CStatus", wt.DWORD), ("pad", wt.DWORD), ("doubleValue", ctypes.c_double)]
+
+
+class PDH_FMT_COUNTERVALUE_ITEM_W(ctypes.Structure):
+    _fields_ = [("szName", wt.LPWSTR), ("FmtValue", PDH_FMT_COUNTERVALUE)]
+
+
+class Pdh:
+    """Contadores do Windows pelo nome em inglês (funciona em qualquer idioma)."""
+
+    def __init__(self):
+        self.q = wt.HANDLE()
+        pdh.PdhOpenQueryW(None, None, ctypes.byref(self.q))
+        self.c = {}
+
+    def add(self, key, path):
+        h = wt.HANDLE()
+        if pdh.PdhAddEnglishCounterW(self.q, path, None, ctypes.byref(h)) == 0:
+            self.c[key] = h
+
+    def collect(self):
+        pdh.PdhCollectQueryData(self.q)
+
+    def value(self, key):
+        h = self.c.get(key)
+        if h is None:
+            return None
+        v = PDH_FMT_COUNTERVALUE()
+        if pdh.PdhGetFormattedCounterValue(h, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, None, ctypes.byref(v)) != 0:
+            return None
+        return v.doubleValue
+
+    def array(self, key):
+        h = self.c.get(key)
+        if h is None:
+            return {}
+        size, count = wt.DWORD(0), wt.DWORD(0)
+        pdh.PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, ctypes.byref(size), ctypes.byref(count), None)
+        if not size.value:
+            return {}
+        buf = (ctypes.c_byte * size.value)()
+        if pdh.PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, ctypes.byref(size), ctypes.byref(count), buf) != 0:
+            return {}
+        items = ctypes.cast(buf, ctypes.POINTER(PDH_FMT_COUNTERVALUE_ITEM_W))
+        return {items[i].szName: items[i].FmtValue.doubleValue for i in range(count.value)}
+
+
+# ------------------------------------------------------------------------ memória
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD), ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+
+def memory():
+    m = MEMORYSTATUSEX()
+    m.dwLength = ctypes.sizeof(m)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    gb = 1024 ** 3
+    return {"total": m.ullTotalPhys / gb, "used": (m.ullTotalPhys - m.ullAvailPhys) / gb, "pct": m.dwMemoryLoad}
+
+
+def uptime_s():
+    ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+    return ctypes.windll.kernel32.GetTickCount64() / 1000
+
+
+# ------------------------------------------------------------------------- GPU
+GPU_FIELDS = ["name", "temperature.gpu", "utilization.gpu", "utilization.memory", "clocks.gr", "clocks.mem",
+              "clocks.max.gr", "power.draw", "power.limit", "fan.speed", "memory.used", "memory.total",
+              "pstate", "utilization.encoder", "clocks_throttle_reasons.active"]
+
+
+class GpuReader(threading.Thread):
+    """Mantém um nvidia-smi rodando em loop (-lms) e guarda a última linha."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.last = None
+
+    def run(self):
+        while True:
+            try:
+                p = subprocess.Popen(
+                    ["nvidia-smi", "--query-gpu=" + ",".join(GPU_FIELDS), "--format=csv,noheader,nounits",
+                     "-lms", str(int(INTERVAL * 1000))],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+                for line in p.stdout:
+                    parts = [x.strip() for x in line.split(",")]
+                    if len(parts) == len(GPU_FIELDS):
+                        self.last = dict(zip(GPU_FIELDS, parts))
+            except Exception:
+                pass
+            time.sleep(3)
+
+    def snapshot(self):
+        d = self.last
+        if not d:
+            return None
+
+        def num(k):
+            try:
+                return float(d[k])
+            except (ValueError, KeyError):
+                return None
+
+        try:
+            reasons = int(d.get("clocks_throttle_reasons.active", "0"), 16)
+        except ValueError:
+            reasons = 0
+        # 0x1 = ocioso; 0x4 = limite de aplicação; ignorados. Os demais indicam limitação.
+        limits = []
+        if reasons & 0x4 or reasons & 0x80:
+            limits.append("POWER")
+        if reasons & 0x20 or reasons & 0x40:
+            limits.append("TÉRMICO")
+        if reasons & 0x8:
+            limits.append("SLOWDOWN")
+        util = num("utilization.gpu") or 0
+        if reasons & 0x1 or util < 50:  # parada/leve: o driver marca limite de energia mesmo sem carga
+            limits = []
+        return {
+            "name": d["name"].replace("NVIDIA GeForce ", ""),
+            "temp": num("temperature.gpu"), "util": num("utilization.gpu"), "memUtil": num("utilization.memory"),
+            "clock": num("clocks.gr"), "clockMax": num("clocks.max.gr"), "memClock": num("clocks.mem"),
+            "power": num("power.draw"), "powerLimit": num("power.limit"), "fan": num("fan.speed"),
+            "vramUsed": (num("memory.used") or 0) / 1024, "vramTotal": (num("memory.total") or 0) / 1024,
+            "pstate": d.get("pstate"), "encoder": num("utilization.encoder"), "limits": limits,
+        }
+
+
+# ------------------------------------------------------------------------- FPS
+PRESENTMON = os.path.join(ROOT, "PresentMon", "PresentMon.exe")
+# programas que desenham na tela mas não são jogos
+FPS_IGNORE = {"dwm.exe", "explorer.exe", "claude.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe",
+              "steamwebhelper.exe", "steam.exe", "discord.exe", "epicgameslauncher.exe", "nvidia app.exe",
+              "nvcontainer.exe", "nvidia overlay.exe", "code.exe", "searchhost.exe", "shellexperiencehost.exe",
+              "startmenuexperiencehost.exe", "textinputhost.exe", "applicationframehost.exe", "lockapp.exe",
+              "librehardwaremonitor.exe", "spotify.exe", "whatsapp.exe", "obs64.exe", "xboxpcapp.exe",
+              "gamebar.exe", "widgets.exe", "powertoys.exe", "teams.exe", "ms-teams.exe", "slack.exe",
+              "msedgewebview2.exe", "epicwebhelper.exe", "battle.net.exe", "riotclientux.exe",
+              "nvidia share.exe", "eadesktop.exe", "ubisoftconnect.exe", "galaxyclient.exe", "vlc.exe"}
+
+
+class FpsReader(threading.Thread):
+    """Roda o PresentMon (Intel) e calcula FPS, 1% low e frametime do jogo em foco."""
+
+    # Se o PresentMon ficar esse tempo sem mandar nada (nem quadros do sistema), é reiniciado.
+    # Acontece quando outra cópia derruba a sessão de captura e ela volta "muda".
+    SILENCIO_MAX = 45
+
+    def __init__(self, port=8090):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.frames = {}      # pid -> deque[(t_ms, frametime_ms)]
+        self.names = {}       # pid -> exe
+        self.now_ms = 0.0
+        self.erro = None
+        self.ultima_linha = time.time()
+        self.proc = None
+        # nome de sessão próprio por porta: duas cópias do painel não derrubam uma à outra
+        self.sessao = f"pcmonitor_{port}"
+
+    def _vigia(self):
+        while True:
+            time.sleep(5)
+            p = self.proc
+            if p and p.poll() is None and time.time() - self.ultima_linha > self.SILENCIO_MAX:
+                self.erro = "PresentMon sem resposta, reiniciando"
+                p.kill()
+
+    def run(self):
+        from collections import deque
+        if not os.path.exists(PRESENTMON):
+            self.erro = "PresentMon não encontrado"
+            return
+        args = [PRESENTMON, "--output_stdout", "--no_console_stats", "--stop_existing_session",
+                "--session_name", self.sessao, "--no_track_input", "--no_track_gpu"]
+        for ex in sorted(FPS_IGNORE):
+            args += ["--exclude", ex]
+        threading.Thread(target=self._vigia, daemon=True).start()
+        while True:
+            try:
+                with self.lock:  # o relógio do PresentMon recomeça a cada execução
+                    self.frames.clear()
+                    self.names.clear()
+                    self.now_ms = 0.0
+                self.ultima_linha = time.time()
+                p = self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                                 errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+                header, ultima_msg = None, ""
+                for line in p.stdout:
+                    self.ultima_linha = time.time()
+                    cols = line.rstrip("\r\n").lstrip("﻿").split(",")
+                    if header is None:
+                        if "Application" not in cols:
+                            ultima_msg = line.strip() or ultima_msg
+                        else:
+                            header = {c: i for i, c in enumerate(cols)}
+                            i_app, i_pid = header["Application"], header["ProcessID"]
+                            i_t = header.get("CPUStartTimeInMs", header.get("TimeInMs"))
+                            i_ft = header.get("FrameTime", header.get("MsBetweenPresents"))
+                            self.erro = None
+                        continue
+                    if cols[i_app].startswith("<"):  # "<unknown>": processo sem nome (sistema)
+                        continue
+                    try:
+                        pid, t, ft = int(cols[i_pid]), float(cols[i_t]), float(cols[i_ft])
+                    except (ValueError, IndexError):
+                        continue
+                    with self.lock:
+                        dq = self.frames.get(pid)
+                        if dq is None:
+                            dq = self.frames[pid] = deque()
+                            self.names[pid] = cols[i_app]
+                        dq.append((t, ft))
+                        self.now_ms = max(self.now_ms, t)
+                        while dq and dq[0][0] < t - 10000:
+                            dq.popleft()
+                p.wait()
+                self.erro = ultima_msg or "PresentMon parou"
+            except Exception as e:
+                self.erro = str(e)
+            time.sleep(5)
+
+    @staticmethod
+    def _foreground_pid():
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        pid = wt.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def snapshot(self):
+        with self.lock:
+            now = self.now_ms
+            # descarta processos sem quadros recentes
+            for pid in [p for p, dq in self.frames.items() if not dq or dq[-1][0] < now - 3000]:
+                self.frames.pop(pid, None)
+                self.names.pop(pid, None)
+            if not self.frames:
+                return {"fps": None, "erro": self.erro}
+            fg = self._foreground_pid()
+            recent = {pid: sum(1 for t, _ in dq if t >= now - 2000) for pid, dq in self.frames.items()}
+            pid = fg if recent.get(fg) else max(recent, key=recent.get)
+            dq = list(self.frames[pid])
+            name = self.names.get(pid, "?")
+        last = [ft for t, ft in dq if t >= now - 1000] or [ft for _, ft in dq[-10:]]
+        avg = sum(last) / len(last)
+        fts = sorted(ft for _, ft in dq)
+        p99 = fts[min(len(fts) - 1, int(len(fts) * 0.99))]
+        return {
+            "fps": round(1000 / avg, 1) if avg > 0 else None,
+            "low1": round(1000 / p99, 1) if p99 > 0 else None,
+            "frametime": round(avg, 2),
+            "app": re.sub(r"\.exe$", "", name, flags=re.I),
+            "erro": None,
+        }
+
+
+# ---------------------------------------------------------------------- HWiNFO
+HWINFO_TYPES = {0: "none", 1: "temp", 2: "volt", 3: "fan", 4: "current", 5: "power", 6: "clock", 7: "usage", 8: "other"}
+
+
+def _cstr(b):
+    return b.split(b"\x00", 1)[0].decode("cp1252", "replace")
+
+
+def read_hwinfo():
+    """Lê a memória compartilhada do HWiNFO. Devolve (sensores, leituras) ou None."""
+    try:
+        head = mmap.mmap(-1, 44, tagname="Global\\HWiNFO_SENS_SM2", access=mmap.ACCESS_READ)
+    except OSError:
+        return None
+    try:
+        hdr = head[:44]
+    finally:
+        head.close()
+    sig, ver, rev, poll, s_off, s_size, s_num, r_off, r_size, r_num = struct.unpack("<IIIqIIIIII", hdr)
+    if sig != 0x53695748 or r_num == 0:  # 'HWiS'; 'DEAD' quando o HWiNFO fecha
+        return None
+    total = r_off + r_size * r_num
+    try:
+        mm = mmap.mmap(-1, total, tagname="Global\\HWiNFO_SENS_SM2", access=mmap.ACCESS_READ)
+    except OSError:
+        return None
+    try:
+        raw = mm[:total]
+    finally:
+        mm.close()
+    sensors = []
+    for i in range(s_num):
+        o = s_off + i * s_size
+        user = _cstr(raw[o + 136:o + 264]) or _cstr(raw[o + 8:o + 136])
+        sensors.append(user)
+    readings = []
+    for i in range(r_num):
+        o = r_off + i * r_size
+        rtype, sidx, rid = struct.unpack_from("<III", raw, o)
+        label = _cstr(raw[o + 140:o + 268]) or _cstr(raw[o + 12:o + 140])
+        unit = _cstr(raw[o + 268:o + 284])
+        value, vmin, vmax, vavg = struct.unpack_from("<dddd", raw, o + 284)
+        readings.append({
+            "type": HWINFO_TYPES.get(rtype, "other"), "sensor": sensors[sidx] if sidx < len(sensors) else "?",
+            "label": label, "unit": unit, "value": value, "min": vmin, "max": vmax, "avg": vavg,
+        })
+    return {"age": time.time() - poll if poll > 1e9 else None, "readings": readings}
+
+
+LHM_URL = "http://127.0.0.1:8085/data.json"
+LHM_TYPES = {"Temperature": "temp", "Voltage": "volt", "Fan": "fan", "Current": "current", "Power": "power",
+             "Clock": "clock", "Load": "usage"}
+
+
+def _lhm_num(s):
+    m = re.match(r"\s*(-?[\d.,]+)\s*(.*)", s or "")
+    if not m:
+        return None, ""
+    return float(m.group(1).replace(",", ".")), m.group(2).strip()
+
+
+def read_lhm():
+    """Lê o servidor web do LibreHardwareMonitor (só em 127.0.0.1). Mesmo formato do HWiNFO."""
+    try:
+        with urllib.request.urlopen(LHM_URL, timeout=0.8) as r:
+            tree = json.load(r)
+    except Exception:
+        return None
+    readings, names = [], {}
+
+    def walk(node, hw_name, hw_id):
+        if node.get("HardwareId"):
+            hw_id = node["HardwareId"]
+            hw_name = re.sub(r"\s+", " ", node.get("Text", "").replace("\x00", "")).strip()
+            # vários aparelhos com o mesmo nome (ex.: dois SSDs iguais) ganham número
+            n = names.setdefault(hw_name, [])
+            if hw_id not in n:
+                n.append(hw_id)
+            if len(n) > 1 or re.match(r"/(nvme|hdd|ata|ssd)/", hw_id):
+                hw_name = f"{hw_name} #{int(hw_id.rstrip('/').split('/')[-1]) + 1}" if hw_id.split("/")[-1].isdigit() else hw_name
+        if node.get("SensorId") and node.get("Type"):
+            v, unit = _lhm_num(node.get("Value"))
+            if v is not None:
+                vmin, _ = _lhm_num(node.get("Min"))
+                vmax, _ = _lhm_num(node.get("Max"))
+                readings.append({
+                    "type": LHM_TYPES.get(node["Type"], "other"), "sensor": hw_name, "hwid": hw_id,
+                    "label": node.get("Text", "").strip(), "unit": unit, "value": v,
+                    "min": vmin if vmin is not None else v, "max": vmax if vmax is not None else v, "avg": v,
+                })
+        for c in node.get("Children") or []:
+            walk(c, hw_name, hw_id)
+
+    walk(tree, "", "")
+    return {"age": 0, "readings": readings, "source": "lhm"} if readings else None
+
+
+def pick(readings, *, type_=None, label=None, sensor=None, unit=None):
+    for r in readings:
+        if type_ and r["type"] != type_:
+            continue
+        if unit and r["unit"] != unit:
+            continue
+        if label and not re.search(label, r["label"], re.I):
+            continue
+        if sensor and not re.search(sensor, r["sensor"], re.I):
+            continue
+        return r
+    return None
+
+
+def summarize_hwinfo(hw):
+    rd = hw["readings"]
+    out = {}
+
+    def val(r):
+        return round(r["value"], 1) if r else None
+
+    out["cpuTemp"] = val(pick(rd, type_="temp", label=r"^CPU Package$")) or val(pick(rd, type_="temp", label=r"^Core Max$"))
+    out["cpuTempMax"] = (pick(rd, type_="temp", label=r"^CPU Package$") or {}).get("max")
+    out["cpuPower"] = val(pick(rd, type_="power", label=r"^CPU Package( Power)?$"))
+    vc = pick(rd, type_="volt", label=r"^Vcore$") or pick(rd, type_="volt", label=r"VID")
+    out["cpuVcore"] = round(vc["value"], 3) if vc else None
+
+    p_cl, e_cl = [], []
+    for r in rd:
+        if r["type"] != "clock":
+            continue
+        m = re.match(r"^([PE])-core\s*#?\d+( Clock)?$", r["label"], re.I)
+        if m:
+            (p_cl if m.group(1).upper() == "P" else e_cl).append(r["value"])
+    if not p_cl:  # CPUs sem P/E
+        p_cl = [r["value"] for r in rd if r["type"] == "clock" and re.match(r"^(CPU )?Core #?\d+( Clock)?$", r["label"])]
+    out["pClock"] = round(max(p_cl)) if p_cl else None
+    out["eClock"] = round(max(e_cl)) if e_cl else None
+
+    out["gpuHotspot"] = val(pick(rd, type_="temp", label=r"Hot ?Spot"))
+    out["gpuMemJunction"] = val(pick(rd, type_="temp", label=r"Memory Junction"))
+    out["mbTemp"] = val(pick(rd, type_="temp", label=r"^(Motherboard|System|Mainboard)"))
+
+    fans = []
+    for r in rd:
+        if r["type"] == "fan" and r["value"] > 0 and not re.search(r"GPU|NVIDIA|Radeon", r["sensor"] + r["label"], re.I):
+            fans.append({"label": r["label"].replace("Fan #", "Fan "), "rpm": round(r["value"])})
+    out["fans"] = fans[:8]
+
+    drives = []
+    for r in rd:
+        hwinfo_drive = re.search(r"S\.M\.A\.R\.T|Drive", r["sensor"]) and r["label"] == "Drive Temperature"
+        lhm_drive = re.match(r"/(nvme|hdd|ata|ssd)/", r.get("hwid", "")) and r["label"] in ("Composite Temperature", "Temperature")
+        if r["type"] == "temp" and (hwinfo_drive or lhm_drive):
+            name = re.sub(r"^S\.M\.A\.R\.T\.:\s*", "", r["sensor"])
+            name = re.sub(r"\s*\(.*\)$", "", name)
+            name = re.sub(r"\s+", " ", re.sub(r"\b(NVMe|SSD|Solid State Drive)\b", " ", name)).strip()
+            drives.append({"name": name, "temp": round(r["value"])})
+    out["drives"] = drives[:4]
+
+    fps = pick(rd, unit="FPS", label=r"Framerate|FPS") or pick(rd, unit="FPS")
+    out["fps"] = val(fps)
+    ft = pick(rd, unit="ms", label=r"Frame ?time")
+    out["frametime"] = val(ft)
+    fps_low = pick(rd, unit="FPS", label=r"1%")
+    out["fps1"] = val(fps_low)
+    return out
+
+
+# ----------------------------------------------------------------- baterias
+# BatteryHub (Wireless Device Battery Monitor, github.com/krisgfx9) grava este arquivo.
+BATERIA_JSON = os.path.join(os.environ.get("LOCALAPPDATA", ""), "WirelessBattery", "status.json")
+
+
+def read_baterias():
+    try:
+        with open(BATERIA_JSON, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        from datetime import datetime
+        idade = time.time() - datetime.fromisoformat(d.get("updated", "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        idade = None
+    devs = []
+    for x in d.get("devices") or []:
+        devs.append({k: x.get(k) for k in ("name", "kind", "via", "percent", "charging", "asleep", "connected", "low")})
+    return {"idade": round(idade) if idade is not None else None, "devices": devs}
+
+
+# --------------------------------------------------------------------- amostragem
+def sampler(gpu, fps):
+    q = Pdh()
+    q.add("cpu", r"\Processor Information(_Total)\% Processor Utility")
+    q.add("cpuTime", r"\Processor Information(_Total)\% Processor Time")
+    q.add("perf", r"\Processor Information(_Total)\% Processor Performance")
+    q.add("cores", r"\Processor Information(*)\% Processor Utility")
+    q.add("netRx", r"\Network Interface(*)\Bytes Received/sec")
+    q.add("netTx", r"\Network Interface(*)\Bytes Sent/sec")
+    q.add("diskR", r"\PhysicalDisk(_Total)\Disk Read Bytes/sec")
+    q.add("diskW", r"\PhysicalDisk(_Total)\Disk Write Bytes/sec")
+    q.add("procs", r"\System\Processes")
+    q.collect()
+    time.sleep(INTERVAL)
+
+    base_mhz = 2100
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_Processor | Select -First 1 | ConvertTo-Json -Compress)"],
+                             capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+        info = json.loads(out.stdout)
+        base_mhz = info.get("MaxClockSpeed") or base_mhz
+        cpu_name = re.sub(r"\(R\)|\(TM\)|13th Gen |\d+th Gen |CPU|Processor", "", info.get("Name", "")).strip()
+        cpu_name = re.sub(r"\s+", " ", cpu_name.replace("Intel Core", "Core"))
+        threads = info.get("NumberOfLogicalProcessors")
+        cores = info.get("NumberOfCores")
+    except Exception:
+        cpu_name, threads, cores = "CPU", None, None
+
+    while True:
+        t0 = time.time()
+        q.collect()
+        cpu = q.value("cpu")
+        if cpu is None:
+            cpu = q.value("cpuTime")
+        perf = q.value("perf")
+        cores_util = {k: v for k, v in q.array("cores").items() if "_Total" not in k}
+        core_list = []
+        for k, v in cores_util.items():
+            m = re.match(r"(\d+),(\d+)", k)
+            if m:
+                core_list.append((int(m.group(1)), int(m.group(2)), v))
+        core_list.sort()
+        rx = sum(v for k, v in q.array("netRx").items() if not re.search(r"loopback|isatap|teredo", k, re.I))
+        tx = sum(v for k, v in q.array("netTx").items() if not re.search(r"loopback|isatap|teredo", k, re.I))
+
+        hw = read_lhm() or read_hwinfo()
+        hws = summarize_hwinfo(hw) if hw else None
+
+        snap = {
+            "ts": time.time(),
+            "uptime": uptime_s(),
+            "cpu": {
+                "name": cpu_name, "cores": cores, "threads": threads,
+                "util": min(cpu, 100) if cpu is not None else None,
+                "clock": round(base_mhz * perf / 100) if perf else None,
+                "coreUtil": [round(min(v, 100)) for _, _, v in core_list],
+            },
+            "gpu": gpu.snapshot(),
+            "mem": memory(),
+            "net": {"rx": rx * 8 / 1e6, "tx": tx * 8 / 1e6},
+            "disk": {"read": (q.value("diskR") or 0) / 1e6, "write": (q.value("diskW") or 0) / 1e6},
+            "hw": hws,
+            "fps": fps.snapshot(),
+            "baterias": read_baterias(),
+            "hwinfo": hw is not None,
+            "fonte": (hw.get("source", "hwinfo") if hw else None),
+        }
+        if hws:
+            snap["cpu"]["temp"] = hws["cpuTemp"]
+            snap["cpu"]["tempMax"] = hws["cpuTempMax"]
+            snap["cpu"]["power"] = hws["cpuPower"]
+            snap["cpu"]["pClock"] = hws["pClock"]
+            snap["cpu"]["eClock"] = hws["eClock"]
+        with state_lock:
+            state.clear()
+            state.update(snap)
+            state["_raw"] = hw["readings"] if hw else []
+        time.sleep(max(0.05, INTERVAL - (time.time() - t0)))
+
+
+# ------------------------------------------------------------------------- HTTP
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=STATIC, **kw)
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj):
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/api/stats"):
+            with state_lock:
+                snap = {k: v for k, v in state.items() if k != "_raw"}
+            return self._json(snap)
+        if self.path.startswith("/api/sensors"):
+            with state_lock:
+                raw = list(state.get("_raw", []))
+            return self._json([{**r, "value": round(r["value"], 2), "min": round(r["min"], 2),
+                                "max": round(r["max"], 2)} for r in raw])
+        return super().do_GET()
+
+    def end_headers(self):
+        if self.path.endswith((".woff2", ".mp4")):
+            self.send_header("Cache-Control", "max-age=604800")
+        elif not self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8090)
+    args = ap.parse_args()
+    gpu = GpuReader()
+    gpu.start()
+    fps = FpsReader(args.port)
+    fps.start()
+    threading.Thread(target=sampler, args=(gpu, fps), daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+    print(f"PC Monitor em http://0.0.0.0:{args.port}")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

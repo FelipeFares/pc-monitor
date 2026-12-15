@@ -1,0 +1,8 @@
+# programas de terceiros: vão no zip da Release, não no código
+LibreHardwareMonitor/
+PresentMon/
+
+# gerados
+__pycache__/
+*.pyc
+*.zip

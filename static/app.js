@@ -1,0 +1,400 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const HIST = 120;                    // 2 min a 1 s
+const LIM = { gpu: { warm: 75, hot: 83 }, cpu: { warm: 80, hot: 90 } };
+const hist = { gpu: { t: [], u: [] }, cpu: { t: [], u: [] }, fps: { f: [], l: [] } };
+
+$("ip").textContent = location.host || "local";
+
+/* ---------------------------------------------------------- utilidades */
+const fmt = (v, d = 0) => (v == null || isNaN(v) ? "--" : Number(v).toFixed(d));
+function heat(v, lim) { if (v == null) return "none"; return v >= lim.hot ? "hot" : v >= lim.warm ? "warm" : "ok"; }
+const heatColor = (h) => (h === "hot" ? "var(--alert)" : h === "warm" ? "var(--accent)" : "var(--mint)");
+function bar(id, pct, color) {
+  const el = $(id); if (!el) return;
+  el.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
+  el.style.background = color || (pct >= 90 ? "var(--accent)" : "var(--mint)");
+}
+function push(arr, v) { arr.push(v); if (arr.length > HIST) arr.shift(); }
+function dur(s) {
+  s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+
+/* ---------------------------------------------------------- medidor */
+const G_MIN = 25, G_MAX = 100, SEGS = 30, A0 = 135, SPAN = 270;
+function polar(cx, cy, r, deg) { const a = (deg * Math.PI) / 180; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
+function buildGauge(el, lim) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 200 200");
+  let html = "";
+  // zonas de limite (anel externo fino)
+  const zone = (from, to, color) => {
+    const a = A0 + ((from - G_MIN) / (G_MAX - G_MIN)) * SPAN, b = A0 + ((to - G_MIN) / (G_MAX - G_MIN)) * SPAN;
+    const [x1, y1] = polar(100, 100, 96, a), [x2, y2] = polar(100, 100, 96, b);
+    return `<path d="M${x1} ${y1} A96 96 0 ${b - a > 180 ? 1 : 0} 1 ${x2} ${y2}" stroke="${color}" stroke-width="3" fill="none"/>`;
+  };
+  html += zone(G_MIN, lim.warm, "rgba(94,227,155,.35)") + zone(lim.warm, lim.hot, "rgba(240,135,36,.7)") + zone(lim.hot, G_MAX, "rgba(227,28,24,.85)");
+  // segmentos
+  for (let i = 0; i < SEGS; i++) {
+    const a = A0 + (i / SEGS) * SPAN + 1.6, b = A0 + ((i + 1) / SEGS) * SPAN - 1.6;
+    const [x1, y1] = polar(100, 100, 88, a), [x2, y2] = polar(100, 100, 88, b);
+    const [x3, y3] = polar(100, 100, 72, b), [x4, y4] = polar(100, 100, 72, a);
+    html += `<path class="seg" d="M${x1} ${y1} A88 88 0 0 1 ${x2} ${y2} L${x3} ${y3} A72 72 0 0 0 ${x4} ${y4}Z" fill="rgba(240,135,36,.1)"/>`;
+  }
+  // rótulos da escala
+  for (const t of [30, 50, 70, 90]) {
+    const [x, y] = polar(100, 100, 60, A0 + ((t - G_MIN) / (G_MAX - G_MIN)) * SPAN);
+    html += `<text x="${x}" y="${y + 3}" text-anchor="middle" font-family="Share Tech Mono" font-size="8" fill="rgba(244,232,220,.4)">${t}</text>`;
+  }
+  html += `<line class="pico" x1="0" y1="0" x2="0" y2="0" stroke="#f4e8dc" stroke-width="2" opacity="0"/>`;
+  html += `<text class="tval" x="100" y="112" text-anchor="middle" font-family="League Gothic" font-size="58" fill="#5ee39b">--</text>`;
+  html += `<text x="100" y="128" text-anchor="middle" font-family="Barlow Condensed" font-weight="700" font-size="10" letter-spacing="1" fill="#f08724">°C · TEMPERATURA 温度</text>`;
+  html += `<text class="tsub" x="100" y="146" text-anchor="middle" font-family="Share Tech Mono" font-size="8.5" fill="rgba(244,232,220,.62)"></text>`;
+  svg.innerHTML = html;
+  el.appendChild(svg);
+  return { segs: [...svg.querySelectorAll(".seg")], val: svg.querySelector(".tval"), sub: svg.querySelector(".tsub"), pico: svg.querySelector(".pico"), lim };
+}
+function setGauge(g, v, sub, peak) {
+  const h = heat(v, g.lim), col = { hot: "#e31c18", warm: "#f08724", ok: "#5ee39b", none: "rgba(244,232,220,.36)" }[h];
+  const lit = v == null ? 0 : Math.round(((Math.min(Math.max(v, G_MIN), G_MAX) - G_MIN) / (G_MAX - G_MIN)) * SEGS);
+  g.segs.forEach((s, i) => {
+    let c = "rgba(240,135,36,.1)";
+    if (i < lit) {
+      const t = G_MIN + ((i + 1) / SEGS) * (G_MAX - G_MIN);
+      c = t > g.lim.hot ? "#e31c18" : t > g.lim.warm ? "#f08724" : "#5ee39b";
+    }
+    s.setAttribute("fill", c);
+  });
+  g.val.textContent = v == null ? "--" : Math.round(v);
+  g.val.setAttribute("fill", col);
+  g.sub.textContent = sub || "";
+  if (peak != null) {
+    const a = A0 + ((Math.min(Math.max(peak, G_MIN), G_MAX) - G_MIN) / (G_MAX - G_MIN)) * SPAN;
+    const [x1, y1] = polar(100, 100, 70, a), [x2, y2] = polar(100, 100, 99, a);
+    Object.entries({ x1, y1, x2, y2, opacity: 0.9 }).forEach(([k, val]) => g.pico.setAttribute(k, val));
+  }
+}
+const gGpu = buildGauge($("gGpu"), LIM.gpu), gCpu = buildGauge($("gCpu"), LIM.cpu);
+
+/* ---------------------------------------------------------- gráfico */
+function draw(canvas, h) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, ht = canvas.clientHeight;
+  if (!w || !ht) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+  }
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, ht);
+  const pad = 3, H = ht - pad * 2, step = w / (HIST - 1), x0 = w - (h.u.length - 1) * step;
+  c.strokeStyle = "rgba(240,135,36,.1)"; c.lineWidth = 1;
+  for (const f of [0.25, 0.5, 0.75]) { c.beginPath(); c.moveTo(0, pad + H * f + 0.5); c.lineTo(w, pad + H * f + 0.5); c.stroke(); }
+  for (let x = w; x > 0; x -= step * 30) { c.beginPath(); c.moveTo(x - 0.5, pad); c.lineTo(x - 0.5, ht - pad); c.stroke(); }
+  // uso (área)
+  if (h.u.length > 1) {
+    c.beginPath(); c.moveTo(x0, ht);
+    h.u.forEach((v, i) => c.lineTo(x0 + i * step, pad + H * (1 - (v || 0) / 100)));
+    c.lineTo(w, ht); c.closePath();
+    const gr = c.createLinearGradient(0, 0, 0, ht); gr.addColorStop(0, "rgba(94,227,155,.32)"); gr.addColorStop(1, "rgba(94,227,155,.02)");
+    c.fillStyle = gr; c.fill();
+    c.beginPath(); h.u.forEach((v, i) => { const y = pad + H * (1 - (v || 0) / 100); i ? c.lineTo(x0 + i * step, y) : c.moveTo(x0, y); });
+    c.strokeStyle = "rgba(94,227,155,.85)"; c.lineWidth = 1.3; c.stroke();
+  }
+  // temperatura (linha, escala 25–100 °C)
+  if (h.t.some((v) => v != null)) {
+    c.beginPath(); let started = false;
+    h.t.forEach((v, i) => {
+      if (v == null) { started = false; return; }
+      const y = pad + H * (1 - (Math.min(Math.max(v, G_MIN), G_MAX) - G_MIN) / (G_MAX - G_MIN));
+      started ? c.lineTo(x0 + i * step, y) : c.moveTo(x0 + i * step, y); started = true;
+    });
+    c.strokeStyle = "#f08724"; c.lineWidth = 2; c.stroke();
+  }
+}
+
+/* gráfico do FPS: linha verde = FPS, linha laranja tracejada = 1% low, escala automática */
+function drawFps(canvas, h) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, ht = canvas.clientHeight;
+  if (!w || !ht) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+  }
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, ht);
+  const vals = h.f.filter((v) => v != null);
+  const top = Math.max(60, Math.ceil((Math.max(0, ...vals) * 1.12) / 30) * 30);
+  const pad = 4, H = ht - pad * 2, step = w / (HIST - 1), x0 = w - (h.f.length - 1) * step;
+  const y = (v) => pad + H * (1 - Math.min(v, top) / top);
+  // linhas de referência (30 / 60 / 120 / 144 / 240) com rótulo
+  c.font = "9px 'Share Tech Mono', monospace"; c.textAlign = "left"; c.textBaseline = "bottom";
+  for (const ref of [30, 60, 120, 144, 240]) {
+    if (ref >= top) continue;
+    const yy = Math.round(y(ref)) + 0.5;
+    c.strokeStyle = "rgba(240,135,36,.13)"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(0, yy); c.lineTo(w, yy); c.stroke();
+    c.fillStyle = "rgba(244,232,220,.38)"; c.fillText(ref, 3, yy - 1);
+  }
+  if (!vals.length) {
+    c.fillStyle = "rgba(244,232,220,.3)"; c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillText("aguardando um jogo…", w / 2, ht / 2); return;
+  }
+  // trechos contínuos (o FPS some quando não há jogo)
+  const trechos = (arr) => {
+    const out = []; let cur = [];
+    arr.forEach((v, i) => { if (v == null) { if (cur.length) out.push(cur); cur = []; } else cur.push([x0 + i * step, y(v)]); });
+    if (cur.length) out.push(cur); return out;
+  };
+  const gr = c.createLinearGradient(0, 0, 0, ht); gr.addColorStop(0, "rgba(94,227,155,.3)"); gr.addColorStop(1, "rgba(94,227,155,.02)");
+  for (const t of trechos(h.f)) {
+    c.beginPath(); c.moveTo(t[0][0], ht); t.forEach(([x, yy]) => c.lineTo(x, yy)); c.lineTo(t[t.length - 1][0], ht); c.closePath();
+    c.fillStyle = gr; c.fill();
+    c.beginPath(); t.forEach(([x, yy], i) => (i ? c.lineTo(x, yy) : c.moveTo(x, yy)));
+    c.strokeStyle = "#5ee39b"; c.lineWidth = 1.8; c.stroke();
+  }
+  c.setLineDash([4, 3]);
+  for (const t of trechos(h.l)) {
+    c.beginPath(); t.forEach(([x, yy], i) => (i ? c.lineTo(x, yy) : c.moveTo(x, yy)));
+    c.strokeStyle = "rgba(240,135,36,.9)"; c.lineWidth = 1.3; c.stroke();
+  }
+  c.setLineDash([]);
+}
+
+/* ---------------------------------------------------------- pico da sessão */
+let pico = JSON.parse(localStorage.getItem("pico") || "null") || { gpu: null, cpu: null, desde: Date.now() };
+function savePico() { localStorage.setItem("pico", JSON.stringify(pico)); }
+$("btnZerar").onclick = () => { pico = { gpu: null, cpu: null, desde: Date.now() }; savePico(); };
+
+/* ---------------------------------------------------------- núcleos */
+let coreEls = [];
+function cores(list, cpu) {
+  const box = $("nucleos");
+  if (coreEls.length !== list.length) {
+    box.innerHTML = ""; coreEls = [];
+    const pThreads = cpu.threads && cpu.cores && cpu.threads > cpu.cores ? (cpu.threads - cpu.cores) * 2 : list.length;
+    list.forEach((_, i) => { const el = document.createElement("i"); if (i >= pThreads) el.className = "e"; box.appendChild(el); coreEls.push(el); });
+  }
+  list.forEach((v, i) => {
+    coreEls[i].style.height = Math.max(4, v) + "%";
+    coreEls[i].style.background = v >= 95 ? "var(--accent)" : "var(--mint)";
+  });
+}
+
+/* ---------------------------------------------------------- baterias (BatteryHub) */
+const ICON = {
+  mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 3v6"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="1.5"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 13.5h.01M18 13.5h.01M8.5 14.5h7"/>',
+  gamepad: '<path d="M7 8h10a4.5 4.5 0 0 1 4.3 5.8l-1 3.3a2.2 2.2 0 0 1-3.7.9L14.5 16h-5l-2.1 2a2.2 2.2 0 0 1-3.7-.9l-1-3.3A4.5 4.5 0 0 1 7 8z"/><path d="M7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13.5h.01"/>',
+  headset: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+  outro: '<rect x="3" y="7" width="16" height="10" rx="1.5"/><path d="M21 10.5v3"/>',
+};
+const KIND = { mouse: "mouse", keyboard: "keyboard", gamepad: "gamepad", controller: "gamepad", headset: "headset", headphones: "headset" };
+let batAssin = "";
+function baterias(b) {
+  const tile = $("tBat"), devs = (b && b.devices) || [];
+  const tem = devs.length > 0;
+  tile.hidden = !tem;
+  document.querySelector(".faixa").classList.toggle("com-bat", tem);
+  if (!tem) return;
+  const assin = JSON.stringify(devs);
+  if (assin === batAssin) return;          // só redesenha quando algo muda
+  batAssin = assin;
+  $("batLista").innerHTML = devs.map((d) => {
+    const pct = d.percent, off = d.connected === false || d.asleep;
+    const st = off ? "off" : d.charging ? "carregando" : d.low || pct <= 20 ? "baixa" : pct <= 40 ? "meio" : "ok";
+    const extra = d.connected === false ? "desconectado" : d.asleep ? "dormindo" : d.charging ? "⚡ carregando" : "";
+    const curto = (d.name || "").replace(/\b(wireless|keyboard|mouse|gaming|controller|headset|teclado|sem fio)\b/gi, "").replace(/\s+/g, " ").trim() || d.name;
+    const svg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[KIND[d.kind] || "outro"]}</svg>`;
+    return `<div class="bat" data-st="${st}" title="${esc(d.name)} · ${esc(d.via || "")}">${svg}
+      <span class="nome">${esc(curto)}${extra ? " · " + esc(extra) : ""}</span>
+      <span class="pct">${pct == null ? "--" : pct}<small>%</small></span>
+      <span class="bb"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></span></div>`;
+  }).join("");
+}
+
+/* ---------------------------------------------------------- atualização */
+let falhas = 0, cpuPowerMax = 65;
+function render(s) {
+  const g = s.gpu || {}, c = s.cpu || {}, hw = s.hw || {}, m = s.mem || {};
+  $("aviso").hidden = !!s.hwinfo;
+  $("spec").textContent = [c.name, g.name, m.total && `${Math.round(m.total)} GB`, "Windows"].filter(Boolean).join(" · ");
+
+  /* GPU */
+  $("gpuNome").textContent = `${g.name || "--"} · ${g.pstate || ""}`;
+  const gh = heat(g.temp, LIM.gpu);
+  $("uGpu").dataset.heat = gh;
+  const gsub = [hw.gpuHotspot != null && `hotspot ${fmt(hw.gpuHotspot)}`, hw.gpuMemJunction != null && `mem ${fmt(hw.gpuMemJunction)}`]
+    .filter(Boolean).join(" · ") || (pico.gpu != null ? `pico ${fmt(pico.gpu)}°` : "");
+  if (g.temp != null) pico.gpu = Math.max(pico.gpu ?? 0, g.temp);
+  setGauge(gGpu, g.temp, gsub, pico.gpu);
+  $("gpuUtil").textContent = fmt(g.util); bar("gpuUtilBar", g.util);
+  $("gpuClock").textContent = fmt(g.clock);
+  $("gpuClockSub").textContent = `mem ${fmt(g.memClock)} · máx ${fmt(g.clockMax)}`;
+  $("gpuPower").textContent = fmt(g.power);
+  bar("gpuPowerBar", g.powerLimit ? (g.power / g.powerLimit) * 100 : 0, "var(--accent)");
+  $("gpuVram").textContent = fmt(g.vramUsed, 1);
+  $("gpuVramTot").textContent = `/ ${fmt(g.vramTotal, 0)} GB`;
+  bar("gpuVramBar", g.vramTotal ? (g.vramUsed / g.vramTotal) * 100 : 0);
+  $("gpuExtra").textContent = `ventoinha ${fmt(g.fan)}% · limite ${fmt(g.powerLimit)} W${g.encoder ? ` · encoder ${fmt(g.encoder)}%` : ""}`;
+  $("gpuTags").innerHTML = (g.limits || []).map((l) => `<span class="tag ${l === "TÉRMICO" ? "hot" : "on"}">${l}</span>`).join("") +
+    (gh === "hot" ? `<span class="tag hot">警告 QUENTE</span>` : "");
+
+  /* CPU */
+  $("cpuNome").textContent = `${c.name || "--"} · ${c.cores || "-"}C/${c.threads || "-"}T`;
+  const ch = heat(c.temp, LIM.cpu);
+  $("uCpu").dataset.heat = ch;
+  if (c.temp != null) pico.cpu = Math.max(pico.cpu ?? 0, c.temp);
+  setGauge(gCpu, c.temp, s.hwinfo ? (pico.cpu != null ? `pico ${fmt(pico.cpu)}°` : "") : "sem sensores", pico.cpu);
+  $("cpuUtil").textContent = fmt(c.util); bar("cpuUtilBar", c.util);
+  $("cpuClock").textContent = fmt(c.pClock ?? c.clock);
+  $("cpuClockSub").textContent = c.pClock != null ? `P ${fmt(c.pClock)} · E ${fmt(c.eClock)}` : "efetivo (Windows)";
+  $("cpuPower").textContent = fmt(c.power);
+  // escala da barra: maior consumo visto na sessão (mín. 65 W) — serve para qualquer CPU
+  if (c.power != null) cpuPowerMax = Math.max(cpuPowerMax, c.power);
+  bar("cpuPowerBar", c.power ? (c.power / cpuPowerMax) * 100 : 0, "var(--accent)");
+  $("ram").textContent = fmt(m.used, 1);
+  $("ramTot").textContent = `/ ${fmt(m.total, 0)} GB`;
+  bar("ramBar", m.pct);
+  $("cpuTags").innerHTML = hw.cpuVcore != null ? `<span class="tag">${fmt(hw.cpuVcore, 3)} V</span>` : "";
+  if (ch === "hot") $("cpuTags").innerHTML += `<span class="tag hot">警告 QUENTE</span>`;
+  cores(c.coreUtil || [], c);
+
+  /* histórico */
+  push(hist.gpu.t, g.temp); push(hist.gpu.u, g.util);
+  push(hist.cpu.t, c.temp ?? null); push(hist.cpu.u, c.util);
+  draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu);
+
+  /* faixa */
+  const pm = s.fps || {};
+  const fv = pm.fps ?? hw.fps, low = pm.fps != null ? pm.low1 : hw.fps1, ftm = pm.fps != null ? pm.frametime : hw.frametime;
+  const fpsOn = fv != null;
+  $("tFps").toggleAttribute("data-off", !fpsOn);
+  $("fps").textContent = fpsOn ? fmt(fv) : "--";
+  push(hist.fps.f, fpsOn ? fv : null); push(hist.fps.l, fpsOn && low != null ? low : null);
+  drawFps($("cFps"), hist.fps);
+  $("fpsLow").textContent = fpsOn && low != null ? `1% ${fmt(low)}` : "";
+  $("fpsSub").textContent = fpsOn
+    ? [pm.app, ftm != null && `${fmt(ftm, 1)} ms`].filter(Boolean).join(" · ")
+    : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : "nenhum jogo na tela";
+  $("sensFonte").textContent = `${s.fonte === "lhm" ? "LibreHardwareMonitor" : s.fonte === "hwinfo" ? "HWiNFO" : "sem fonte"} · atual / mín / máx`;
+  $("pkGpu").textContent = fmt(pico.gpu); $("pkCpu").textContent = fmt(pico.cpu);
+  $("pkDesde").textContent = new Date(pico.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  savePico();
+
+  const fans = (hw.fans || []).map((f) => `<span>${f.label.replace(/^Chassis|^System/i, "Gab.").slice(0, 12)}</span> <em>${f.rpm}</em>`);
+  fans.unshift(`<span>GPU</span> <em>${fmt(g.fan)}%</em>`);
+  $("fans").innerHTML = fans.slice(0, 3).join("<br>");
+
+  $("netRx").textContent = fmt(s.net?.rx, s.net?.rx < 10 ? 1 : 0);
+  $("netTx").textContent = `↑ ${fmt(s.net?.tx, 1)} Mb/s`;
+  const dsk = [`<span>L</span> <em>${fmt(s.disk?.read, 1)}</em> <span>E</span> <em>${fmt(s.disk?.write, 1)}</em> <span>MB/s</span>`];
+  (hw.drives || []).slice(0, 2).forEach((d) => dsk.push(`<span>${d.name.slice(0, 14)}</span> <em>${d.temp}°</em>`));
+  $("disco").innerHTML = dsk.join("<br>");
+
+  baterias(s.baterias);
+
+  /* placa de status */
+  const p = $("plate");
+  if (gh === "hot" || ch === "hot") { p.dataset.tone = "alert"; p.innerHTML = "TEMP. ALTA <i>警告</i>"; }
+  else if (gh === "warm" || ch === "warm") { p.dataset.tone = "warn"; p.innerHTML = "ATENÇÃO <i>注意</i>"; }
+  else { p.dataset.tone = "ok"; p.innerHTML = "TUDO NO AR <i>稼働</i>"; }
+}
+
+async function tick() {
+  try {
+    const r = await fetch("/api/stats", { cache: "no-store" });
+    const s = await r.json();
+    if (s.ts) { falhas = 0; render(s); }
+  } catch (e) {
+    if (++falhas >= 3) { const p = $("plate"); p.dataset.tone = "alert"; p.innerHTML = "SEM SINAL <i>切断</i>"; }
+  } finally {
+    setTimeout(tick, 1000);
+  }
+}
+tick();
+
+/* relógio */
+function relogio() {
+  $("relogio").textContent = new Date().toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).replace(/\./g, "");
+}
+relogio(); setInterval(relogio, 10000);
+addEventListener("resize", () => { draw($("cGpu"), hist.gpu); draw($("cCpu"), hist.cpu); drawFps($("cFps"), hist.fps); });
+
+/* ---------------------------------------------------------- tela acesa */
+/* Sempre ligado (no site e no app). Dois jeitos:
+   1) Wake Lock do navegador — só existe em endereço seguro (app instalado ou flag do Chrome);
+   2) senão, um vídeo mudo em loop, que faz o Android não apagar a tela. */
+let lock = null, modoAcesa = "off";
+let querAcesa = localStorage.getItem("acesa") !== "0";
+function mostrarAcesa() {
+  const b = $("btnAcesa");
+  b.dataset.modo = querAcesa ? modoAcesa : "desligado";
+  b.innerHTML = !querAcesa ? "TELA NORMAL <i>通常</i>" : modoAcesa === "off" ? "TOQUE P/ TELA ACESA <i>常時</i>" : "TELA ACESA <i>常時</i>";
+  b.title = { lock: "tela acesa pelo Wake Lock", video: "tela acesa pelo vídeo em loop", off: "toque na tela para ativar", desligado: "a tela pode apagar" }[b.dataset.modo];
+}
+async function manterAcesa() {
+  if (!querAcesa || document.hidden) return mostrarAcesa();
+  if ("wakeLock" in navigator && window.isSecureContext) {
+    try {
+      if (!lock || lock.released) {
+        lock = await navigator.wakeLock.request("screen");
+        lock.addEventListener("release", () => { modoAcesa = "off"; mostrarAcesa(); if (!document.hidden) setTimeout(manterAcesa, 1000); });
+      }
+      modoAcesa = "lock"; return mostrarAcesa();
+    } catch (e) { /* cai para o vídeo */ }
+  }
+  const v = $("awake");
+  try { if (v.paused) await v.play(); modoAcesa = "video"; } catch (e) { modoAcesa = "off"; }
+  mostrarAcesa();
+}
+function soltarAcesa() { lock?.release(); lock = null; $("awake").pause(); modoAcesa = "off"; mostrarAcesa(); }
+$("btnAcesa").onclick = () => {
+  querAcesa = !(querAcesa && modoAcesa !== "off");
+  localStorage.setItem("acesa", querAcesa ? "1" : "0");
+  querAcesa ? manterAcesa() : soltarAcesa();
+};
+manterAcesa();
+// o navegador pode exigir um toque antes de tocar vídeo: tenta de novo no primeiro toque
+addEventListener("pointerdown", () => { if (querAcesa && modoAcesa === "off") manterAcesa(); }, { passive: true });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) manterAcesa(); });
+setInterval(() => { if (querAcesa && !document.hidden && modoAcesa === "video" && $("awake").paused) manterAcesa(); }, 10000);
+
+/* ---------------------------------------------------------- modo jogo */
+$("btnJogo").onclick = async () => {
+  try { document.fullscreenElement ? await document.exitFullscreen() : await document.documentElement.requestFullscreen({ navigationUI: "hide" }); } catch (e) {}
+  manterAcesa();
+};
+document.addEventListener("fullscreenchange", () => {
+  $("btnJogo").innerHTML = document.fullscreenElement ? "SAIR <i>戻る</i>" : "MODO JOGO <i>全画面</i>";
+});
+
+/* aberto como app instalado (tela cheia) */
+function comoApp() { return matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches; }
+if (comoApp()) $("btnJogo").hidden = true;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+/* ---------------------------------------------------------- sensores */
+let sensTimer = null, sensDados = [];
+function renderSens() {
+  const q = $("busca").value.trim().toLowerCase();
+  if (!sensDados.length) { $("sensLista").innerHTML = `<p class="vazio">Nenhum sensor. Abra o LibreHardwareMonitor (ou o HWiNFO64 com Shared Memory).</p>`; return; }
+  const grupos = {};
+  for (const r of sensDados) {
+    if (q && !(r.label + " " + r.sensor).toLowerCase().includes(q)) continue;
+    (grupos[r.sensor] ||= []).push(r);
+  }
+  const casas = (u) => (u === "V" ? 3 : u === "W" || u === "A" || u === "%" ? 1 : 0);
+  $("sensLista").innerHTML = Object.entries(grupos).map(([nome, rs]) =>
+    `<section class="sens-grupo"><h3>${esc(nome)}</h3>${rs.map((r) =>
+      `<div>${esc(r.label)}<b>${fmt(r.value, casas(r.unit))} ${esc(r.unit)}</b><span>${fmt(r.min, casas(r.unit))}</span><span>${fmt(r.max, casas(r.unit))}</span></div>`).join("")}</section>`).join("");
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch])); }
+async function puxarSens() {
+  try { sensDados = await (await fetch("/api/sensors", { cache: "no-store" })).json(); } catch (e) {}
+  renderSens();
+}
+$("btnSensores").onclick = () => { $("sensores").hidden = false; puxarSens(); sensTimer = setInterval(puxarSens, 2000); };
+$("btnFechar").onclick = () => { $("sensores").hidden = true; clearInterval(sensTimer); };
+$("busca").oninput = renderSens;
