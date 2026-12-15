@@ -120,6 +120,31 @@ sozinho, já na tela JOGO. Para entrar no modo ocioso na hora, toque na **data d
 o cartão mostra se ele está no ar, temperatura, CPU, containers rodando, serviços fora do ar, uso dos
 discos e torrents. `g5.nome` é o nome que aparece no cartão.
 
+## Controles (tela CONTROLES)
+
+A terceira tela deixa o tablet mexer no PC:
+
+- **Tocando agora:** capa, título, progresso e botões (anterior, −10 s, tocar/pausar, +30 s, próxima) para
+  o que estiver tocando no Windows: Spotify, YouTube, Netflix, Jellyfin Desktop e qualquer player que apareça
+  no controle de mídia do Windows. Toque na barra de progresso para pular.
+- **Jellyfin (opcional):** com `jellyfin.url` e `jellyfin.api_key` no `config.local.json` (a chave se cria
+  em *Painel → Chaves de API*), o cartão mostra capa, episódio e progresso, liga e desliga a legenda (CC),
+  e mostra também o que toca em outros aparelhos. Os apps que não aceitam controle remoto, como o de
+  Android, aparecem só como informação.
+- **Volume do PC:** − / +, barra e mudo.
+- **Plano de energia:** Desempenho (o *Desempenho Máximo/Ultimate* ou, se não houver, o *Alto desempenho*)
+  e Equilibrado. O ativo fica aceso.
+- **Salvar clipe:** aperta Alt+F10 no PC, o atalho do Instant Replay da NVIDIA. Ligue o Instant Replay no
+  NVIDIA app (Alt+Z → Gravar) para funcionar.
+- **Fechar jogo:** fecha à força o jogo que aparece no quadro de FPS, depois de confirmar. Programas do
+  sistema e o próprio painel nunca são fechados.
+
+O cartão de mídia também aparece no modo ocioso quando algo está tocando.
+
+**Os controles vêm desligados.** Para ligar, coloque `"controles": {"ligado": true}` no `config.local.json`.
+Qualquer aparelho que abra o painel na sua rede passa a poder usar esses botões, então só ligue numa rede
+de confiança. O servidor recusa pedidos de controle que não venham da própria página do painel.
+
 ## Sessões de jogo
 
 A aba **SESSÕES** (ou deslizar a tela para a esquerda) mostra o histórico. Cada jogo vira uma sessão:
@@ -175,6 +200,8 @@ desinstalar.ps1               tira o atalho e para o painel
 iniciar.vbs                   inicia o servidor escondido (é o que o atalho do Windows chama)
 server.py                     servidor (porta 8090): coleta os dados e entrega a página
 sessoes.py                    detecta as sessões de jogo e guarda o histórico
+controles.py                  controles do PC, mídia do Windows e Jellyfin
+ferramentas/midia.ps1         ajudante: lê e controla a mídia e o volume do Windows
 dados/                        histórico das sessões (criado na primeira vez; não vai para o GitHub)
 static/                       a página: index.html, style.css, app.js, fontes, ícones, manifest, service worker
 LibreHardwareMonitor/         LibreHardwareMonitor v0.9.6 (já configurado)

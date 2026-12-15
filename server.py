@@ -23,6 +23,7 @@ import time
 import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
+import controles
 from sessoes import Sessoes
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -199,6 +200,7 @@ class FpsReader(threading.Thread):
         self.frames = {}      # pid -> deque[(t_ms, frametime_ms)]
         self.names = {}       # pid -> exe
         self.visto = {}       # pid -> t_ms do último quadro já entregue às sessões
+        self.pid_atual, self.exe_atual = None, None   # jogo mostrado agora (para "fechar jogo")
         self.now_ms = 0.0
         self.erro = None
         self.ultima_linha = time.time()
@@ -285,6 +287,7 @@ class FpsReader(threading.Thread):
                 self.names.pop(pid, None)
                 self.visto.pop(pid, None)
             if not self.frames:
+                self.pid_atual = self.exe_atual = None
                 return {"fps": None, "erro": self.erro}
             fg = self._foreground_pid()
             recent = {pid: sum(1 for t, _ in dq if t >= now - 2000) for pid, dq in self.frames.items()}
@@ -295,6 +298,7 @@ class FpsReader(threading.Thread):
             desde = self.visto.get(pid, -1.0)
             novos = [ft for t, ft in dq if t > desde]
             self.visto[pid] = dq[-1][0]
+            self.pid_atual, self.exe_atual = pid, name
         last = [ft for t, ft in dq if t >= now - 1000] or [ft for _, ft in dq[-10:]]
         avg = sum(last) / len(last)
         fts = sorted(ft for _, ft in dq)
@@ -511,6 +515,7 @@ CONFIG_PADRAO = {
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
     "g5": {"url": None, "nome": None},  # ex.: http://192.168.0.10/status.json, "Servidor"
+    "controles": {"ligado": False},   # liga os botões que mexem no PC (mídia, volume, energia, fechar jogo)
     "energia": {
         "preco_kwh": None,        # R$ por kWh com impostos; sem ele, o custo não aparece
         "resto_w": 60,            # estimativa do resto do PC (placa-mãe, RAM, SSDs, ventoinhas)
@@ -637,7 +642,7 @@ class Alertas:
 
 
 # --------------------------------------------------------------------- amostragem
-def sampler(gpu, fps, g5, sessoes):
+def sampler(gpu, fps, g5, sessoes, win, jf):
     alertas = Alertas()
     ultima_limpeza = time.time()
     q = Pdh()
@@ -723,6 +728,17 @@ def sampler(gpu, fps, g5, sessoes):
         except Exception as e:  # nunca derrubar o painel por causa do histórico
             print("sessoes:", e)
         snap["sessao"] = sessoes.atual_resumo()
+        try:
+            snap["midia"] = controles.midia_atual(win, jf)
+        except Exception as e:
+            snap["midia"] = None
+            print("midia:", e)
+        ligado = bool(config()["controles"].get("ligado"))
+        snap["controles"] = {
+            "ligado": ligado,
+            "energia": controles.energia_snapshot() if ligado else None,
+            "jogo": {"app": fps.exe_atual, "pid": fps.pid_atual} if fps.pid_atual else None,
+        }
         with state_lock:
             state.clear()
             state.update(snap)
@@ -738,9 +754,9 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _json(self, obj):
+    def _json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -752,6 +768,19 @@ class Handler(SimpleHTTPRequestHandler):
             with state_lock:
                 snap = {k: v for k, v in state.items() if k != "_raw"}
             return self._json(snap)
+        m = re.match(r"/api/jellyfin/imagem/([0-9a-f]{32})$", self.path)
+        if m:
+            try:
+                corpo, tipo = self.jf.imagem(m.group(1))
+            except Exception:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+            return
         m = re.match(r"/api/sessoes(?:/(\d+))?/?(?:\?.*)?$", self.path)
         if m:
             if m.group(1):
@@ -766,6 +795,54 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json([{**r, "value": round(r["value"], 2), "min": round(r["min"], 2),
                                 "max": round(r["max"], 2)} for r in raw])
         return super().do_GET()
+
+    def do_POST(self):
+        if self.path != "/api/controle":
+            return self.send_error(404)
+        # cabeçalho próprio: um site qualquer aberto no navegador não consegue mandar (o CORS barra)
+        if self.headers.get("X-PC-Monitor") != "1":
+            return self.send_error(403)
+        if not config()["controles"].get("ligado"):
+            return self._json({"ok": False, "msg": "controles desligados no config.local.json"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            pedido = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+            msg = self._acao(pedido.get("acao"), pedido.get("valor"))
+            return self._json({"ok": True, "msg": msg})
+        except Exception as e:
+            return self._json({"ok": False, "msg": str(e)}, 400)
+
+    def _acao(self, acao, valor):
+        with state_lock:
+            midia = state.get("midia") or {}
+        if acao in ("toggle", "next", "prev", "seek", "legenda"):
+            if midia.get("fonte") == "jellyfin":
+                if not midia.get("controlavel"):
+                    raise RuntimeError("esse aparelho não aceita controle remoto pelo Jellyfin")
+                self.jf.comando(midia["sessao"], acao, valor)
+            elif acao == "legenda":
+                raise RuntimeError("legenda só pelo Jellyfin")
+            else:
+                self.win.comando(f"seek {float(valor)}" if acao == "seek" else acao)
+            return "ok"
+        if acao == "volume":
+            self.win.comando(f"vol {max(0, min(100, int(valor)))}")
+            return "ok"
+        if acao == "mudo":
+            self.win.comando("mudo")
+            return "ok"
+        if acao == "clipe":
+            controles.clipe_nvidia()
+            return "clipe pedido (Alt+F10)"
+        if acao == "energia":
+            return "plano: " + controles.trocar_plano("desempenho" if valor == "desempenho" else "equilibrado")
+        if acao == "fechar_jogo":
+            pid, exe = self.fps.pid_atual, self.fps.exe_atual
+            if not pid or int(valor or 0) != pid:
+                raise RuntimeError("o jogo mudou; confira e tente de novo")
+            controles.fechar_processo(pid, exe)
+            return f"{exe} fechado"
+        raise ValueError(f"ação desconhecida: {acao}")
 
     def end_headers(self):
         if self.path.endswith((".woff2", ".mp4")):
@@ -786,7 +863,12 @@ def main():
     g5 = G5Reader()
     g5.start()
     Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config)
-    threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes), daemon=True).start()
+    Handler.win = win = controles.MidiaWindows()
+    win.start()
+    Handler.jf = jf = controles.Jellyfin(config)
+    jf.start()
+    Handler.fps = fps
+    threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes, win, jf), daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print(f"PC Monitor em http://0.0.0.0:{args.port}")
     srv.serve_forever()

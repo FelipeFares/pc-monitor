@@ -15,6 +15,10 @@
     "nome": "Servidor"
   },
 
+  "controles": {
+    "ligado": false
+  },
+
   "energia": {
     "preco_kwh": null,
     "resto_w": 60,

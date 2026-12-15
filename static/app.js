@@ -294,6 +294,7 @@ function render(s) {
 
   baterias(s.baterias);
   ultimoStats = s;
+  ctlRender(s);
   verOcioso(s);
 
   /* placa de status */
@@ -708,3 +709,145 @@ async function ultimaSessao() {
     <div class="oc-linha">toque para ver a sessão</div>`;
 }
 $("ocUltima").addEventListener("click", () => { const id = +$("ocUltima").dataset.id; if (!id) return; sesSel = id; irTela(1); });
+
+/* ---------------------------------------------------------- controles e mídia */
+const ICO = {
+  prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2.2v14H6zM20 5v14L9.5 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path d="M15.8 5H18v14h-2.2zM4 5l10.5 7L4 19z"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M6 4h4.2v16H6zM13.8 4H18v16h-4.2z"/></svg>',
+};
+let ctl = { ligado: false }, midia = null, chaveMidia = "", avisoTimer = null, arrastandoVol = false;
+
+function avisar(texto, erro) {
+  const el = $("avisoRapido");
+  el.textContent = texto; el.classList.toggle("erro", !!erro); el.hidden = false;
+  clearTimeout(avisoTimer); avisoTimer = setTimeout(() => (el.hidden = true), erro ? 4500 : 2500);
+}
+
+async function controle(acao, valor) {
+  try {
+    const r = await fetch("/api/controle", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-PC-Monitor": "1" },
+      body: JSON.stringify({ acao, valor }),
+    });
+    const d = await r.json().catch(() => ({ ok: false, msg: `erro ${r.status}` }));
+    if (!d.ok) avisar(d.msg || "não deu certo", true);
+    else if (d.msg && d.msg !== "ok") avisar(d.msg);
+    setTimeout(tickJa, 350);
+  } catch (e) { avisar("sem conexão com o PC", true); }
+}
+// atualiza logo depois de um comando, sem esperar o próximo segundo
+async function tickJa() { try { const s = await (await fetch("/api/stats", { cache: "no-store" })).json(); if (s.ts) render(s); } catch (e) { /* o tick normal cuida */ } }
+
+const mmss = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`; };
+
+function htmlMidia(m, compacto) {
+  const tit = `<span class="k">TOCANDO AGORA <i>再生中</i></span>`;
+  if (!m || !m.fonte) return tit + `<p class="midia-vazio">Nada tocando agora.<br>Spotify, YouTube, Netflix, Jellyfin e outros players aparecem aqui quando estão tocando.</p>`;
+  const jf = m.fonte === "jellyfin";
+  const fonte = jf ? `<b>Jellyfin</b> · ${esc(m.noPc ? "este PC" : m.aparelho || "outro aparelho")}` : `<b>${esc(m.app || "Windows")}</b> · este PC`;
+  const sub = jf ? [m.serie, m.episodio].filter(Boolean).join(" · ") || (m.ano || "") : m.artista || "";
+  const ok = ctl.ligado && m.controlavel;
+  const dis = (cond) => (ok && cond !== false ? "" : "disabled");
+  const busca = jf || m.podeBuscar;
+  const temLeg = jf && (m.legendas || []).length;
+  const prog = m.dur > 0 ? `<div class="midia-prog"><span data-pos>${mmss(m.pos)}</span><span class="bar" data-seek title="toque para pular"><i style="width:${Math.min(100, (m.pos / m.dur) * 100)}%"></i></span><span>${mmss(m.dur)}</span></div>` : "";
+  return `${compacto ? "" : tit}
+    <div class="midia-topo">
+      ${jf && m.imagem ? `<img class="midia-capa" src="${m.imagem}" alt="">` : ""}
+      <div class="midia-info">
+        <span class="midia-fonte">${fonte}</span>
+        <span class="midia-tit">${esc(m.titulo || "")}</span>
+        ${sub ? `<span class="midia-sub">${esc(sub)}</span>` : ""}
+      </div>
+    </div>
+    ${prog}
+    <div class="midia-botoes">
+      <button class="btn-ico" type="button" data-acao="prev" ${dis(jf || m.podeAnt)} aria-label="anterior">${ICO.prev}</button>
+      ${compacto ? "" : `<button class="btn-ico txt" type="button" data-acao="seek" data-valor="-10" ${dis(busca)}>−10</button>`}
+      <button class="btn-ico play" type="button" data-acao="toggle" ${dis(jf || m.podePausar)} aria-label="${m.tocando ? "pausar" : "tocar"}">${m.tocando ? ICO.pause : ICO.play}</button>
+      ${compacto ? "" : `<button class="btn-ico txt" type="button" data-acao="seek" data-valor="30" ${dis(busca)}>+30</button>`}
+      <button class="btn-ico" type="button" data-acao="next" ${dis(jf || m.podeProx)} aria-label="próxima">${ICO.next}</button>
+      ${temLeg && !compacto ? `<button class="btn-ico txt" type="button" data-acao="legenda" aria-pressed="${m.legenda >= 0}" ${dis(true)} title="legenda">CC</button>` : ""}
+    </div>
+    ${!m.controlavel ? `<p class="midia-ro">só informação: esse aparelho não aceita controle remoto</p>` : !ctl.ligado ? `<p class="midia-ro">controles desligados</p>` : ""}`;
+}
+
+function atualizarProgresso(el, m) {
+  const i = el.querySelector("[data-seek] i"), p = el.querySelector("[data-pos]");
+  if (i && m && m.dur > 0) i.style.width = Math.min(100, (m.pos / m.dur) * 100) + "%";
+  if (p && m) p.textContent = mmss(m.pos);
+}
+
+function ctlRender(s) {
+  ctl = s.controles || { ligado: false };
+  midia = s.midia;
+  const m = midia && midia.fonte ? midia : null;
+  // cartão de mídia: só redesenha quando algo além do tempo muda (os botões não piscam)
+  const chave = JSON.stringify([ctl.ligado, m && [m.fonte, m.titulo, m.serie, m.episodio, m.artista, m.app, m.tocando, m.controlavel, m.legenda, m.imagem, m.aparelho, !!m.dur]]);
+  if (chave !== chaveMidia) {
+    chaveMidia = chave;
+    $("ctlMidia").innerHTML = htmlMidia(m, false);
+    $("ocMidia").innerHTML = m ? htmlMidia(m, true) : "";
+  } else {
+    atualizarProgresso($("ctlMidia"), m); atualizarProgresso($("ocMidia"), m);
+  }
+  $("ocMidia").hidden = !m;
+
+  $("telaControles").toggleAttribute("data-off", !ctl.ligado);
+  $("ctlOff").hidden = !!ctl.ligado;
+  const vol = midia ? midia.volume : null;
+  $("volNum").textContent = vol == null ? "--" : vol;
+  $("volNum").classList.toggle("mudo", !!(midia && midia.mudo));
+  $("btnMudo").setAttribute("aria-pressed", String(!!(midia && midia.mudo)));
+  if (!arrastandoVol && vol != null) $("volBarra").value = vol;
+
+  const en = ctl.energia || {};
+  $("nomeDesempenho").textContent = en.desempenho || "não encontrado";
+  $("nomeEquilibrado").textContent = en.equilibrado || "não encontrado";
+  $("btnDesempenho").disabled = !en.desempenho; $("btnEquilibrado").disabled = !en.equilibrado;
+  $("btnDesempenho").setAttribute("aria-pressed", String(en.ativo === "desempenho"));
+  $("btnEquilibrado").setAttribute("aria-pressed", String(en.ativo === "equilibrado"));
+
+  const j = ctl.jogo;
+  $("btnFecharJogo").disabled = !j;
+  $("fecharNome").textContent = j ? j.app : "nenhum jogo na tela";
+  $("btnFecharJogo").dataset.pid = j ? j.pid : "";
+  $("btnFecharJogo").dataset.app = j ? j.app : "";
+  $("ctlInfo").textContent = ctl.ligado ? "" : "desligados";
+}
+
+// um só ouvinte para todos os botões com data-acao (tela Controles e modo ocioso)
+document.addEventListener("click", (e) => {
+  const seek = e.target.closest("[data-seek]");
+  if (seek && midia && midia.dur > 0 && ctl.ligado && midia.controlavel && (midia.fonte === "jellyfin" || midia.podeBuscar)) {
+    const r = seek.getBoundingClientRect(), alvo = ((e.clientX - r.left) / r.width) * midia.dur;
+    return controle("seek", Math.round(alvo - midia.pos));
+  }
+  const b = e.target.closest("[data-acao]");
+  if (!b || b.disabled) return;
+  const a = b.dataset.acao;
+  if (a === "volume") {
+    const atual = midia && midia.volume != null ? midia.volume : +$("volBarra").value;
+    return controle("volume", Math.max(0, Math.min(100, atual + +b.dataset.passo)));
+  }
+  if (a === "legenda") {
+    if (!midia) return;
+    return controle("legenda", midia.legenda >= 0 ? -1 : midia.legendas[0].index);
+  }
+  controle(a, b.dataset.valor);
+});
+$("volBarra").addEventListener("pointerdown", () => (arrastandoVol = true));
+$("volBarra").addEventListener("change", () => { arrastandoVol = false; controle("volume", +$("volBarra").value); });
+
+/* fechar o jogo pede confirmação */
+$("btnFecharJogo").onclick = (e) => {
+  e.stopPropagation();
+  const b = $("btnFecharJogo");
+  $("confTexto").innerHTML = `Fechar <b>${esc(b.dataset.app)}</b> à força?<br>O que não foi salvo no jogo será perdido.`;
+  $("confSim").dataset.pid = b.dataset.pid;
+  $("confirma").hidden = false;
+};
+$("confNao").onclick = () => ($("confirma").hidden = true);
+$("confSim").onclick = () => { $("confirma").hidden = true; controle("fechar_jogo", +$("confSim").dataset.pid); };
