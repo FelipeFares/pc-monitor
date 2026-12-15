@@ -23,6 +23,8 @@ import time
 import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
+from sessoes import Sessoes
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
 INTERVAL = 1.0
@@ -196,6 +198,7 @@ class FpsReader(threading.Thread):
         self.lock = threading.Lock()
         self.frames = {}      # pid -> deque[(t_ms, frametime_ms)]
         self.names = {}       # pid -> exe
+        self.visto = {}       # pid -> t_ms do último quadro já entregue às sessões
         self.now_ms = 0.0
         self.erro = None
         self.ultima_linha = time.time()
@@ -226,6 +229,7 @@ class FpsReader(threading.Thread):
                 with self.lock:  # o relógio do PresentMon recomeça a cada execução
                     self.frames.clear()
                     self.names.clear()
+                    self.visto.clear()
                     self.now_ms = 0.0
                 self.ultima_linha = time.time()
                 p = self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -279,6 +283,7 @@ class FpsReader(threading.Thread):
             for pid in [p for p, dq in self.frames.items() if not dq or dq[-1][0] < now - 3000]:
                 self.frames.pop(pid, None)
                 self.names.pop(pid, None)
+                self.visto.pop(pid, None)
             if not self.frames:
                 return {"fps": None, "erro": self.erro}
             fg = self._foreground_pid()
@@ -286,6 +291,10 @@ class FpsReader(threading.Thread):
             pid = fg if recent.get(fg) else max(recent, key=recent.get)
             dq = list(self.frames[pid])
             name = self.names.get(pid, "?")
+            # quadros novos desde a última leitura (para o 1% low e a média da sessão inteira)
+            desde = self.visto.get(pid, -1.0)
+            novos = [ft for t, ft in dq if t > desde]
+            self.visto[pid] = dq[-1][0]
         last = [ft for t, ft in dq if t >= now - 1000] or [ft for _, ft in dq[-10:]]
         avg = sum(last) / len(last)
         fts = sorted(ft for _, ft in dq)
@@ -296,6 +305,7 @@ class FpsReader(threading.Thread):
             "frametime": round(avg, 2),
             "app": re.sub(r"\.exe$", "", name, flags=re.I),
             "erro": None,
+            "_novos": novos,  # uso interno (sessões); não vai para a página
         }
 
 
@@ -501,6 +511,11 @@ CONFIG_PADRAO = {
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
     "g5": {"url": None},          # ex.: http://192.168.0.10/status.json
+    "energia": {
+        "preco_kwh": None,        # R$ por kWh com impostos; sem ele, o custo não aparece
+        "resto_w": 60,            # estimativa do resto do PC (placa-mãe, RAM, SSDs, ventoinhas)
+        "eficiencia_fonte": 0.9,  # perdas da fonte
+    },
 }
 _cfg = {"mtime": None, "dados": CONFIG_PADRAO}
 
@@ -621,8 +636,9 @@ class Alertas:
 
 
 # --------------------------------------------------------------------- amostragem
-def sampler(gpu, fps, g5):
+def sampler(gpu, fps, g5, sessoes):
     alertas = Alertas()
+    ultima_limpeza = time.time()
     q = Pdh()
     q.add("cpu", r"\Processor Information(_Total)\% Processor Utility")
     q.add("cpuTime", r"\Processor Information(_Total)\% Processor Time")
@@ -697,6 +713,15 @@ def sampler(gpu, fps, g5):
             snap["cpu"]["eClock"] = hws["eClock"]
         snap["g5"] = g5.snapshot()
         snap["alertas"] = alertas.avaliar(snap, snap["g5"])
+        novos = snap["fps"].pop("_novos", None)
+        try:
+            sessoes.tick(snap, novos)
+            if time.time() - ultima_limpeza > 86400:
+                sessoes.limpar()
+                ultima_limpeza = time.time()
+        except Exception as e:  # nunca derrubar o painel por causa do histórico
+            print("sessoes:", e)
+        snap["sessao"] = sessoes.atual_resumo()
         with state_lock:
             state.clear()
             state.update(snap)
@@ -726,6 +751,14 @@ class Handler(SimpleHTTPRequestHandler):
             with state_lock:
                 snap = {k: v for k, v in state.items() if k != "_raw"}
             return self._json(snap)
+        m = re.match(r"/api/sessoes(?:/(\d+))?/?(?:\?.*)?$", self.path)
+        if m:
+            if m.group(1):
+                d = self.sessoes.detalhe(int(m.group(1)))
+                if d is None:
+                    return self.send_error(404)
+                return self._json(d)
+            return self._json(self.sessoes.lista())
         if self.path.startswith("/api/sensors"):
             with state_lock:
                 raw = list(state.get("_raw", []))
@@ -751,7 +784,8 @@ def main():
     fps.start()
     g5 = G5Reader()
     g5.start()
-    threading.Thread(target=sampler, args=(gpu, fps, g5), daemon=True).start()
+    Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config)
+    threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes), daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print(f"PC Monitor em http://0.0.0.0:{args.port}")
     srv.serve_forever()

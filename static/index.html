@@ -24,6 +24,7 @@
     <div class="direita">
       <span class="relogio" id="relogio">--:--</span>
       <button class="btn acesa" id="btnAcesa" type="button" data-modo="off">TELA ACESA <i>常時</i></button>
+      <button class="btn" id="btnSessoes" type="button">SESSÕES <i>記録</i></button>
       <button class="btn" id="btnSensores" type="button">SENSORES <i>計器</i></button>
       <button class="btn" id="btnJogo" type="button">MODO JOGO <i>全画面</i></button>
       <div class="plate" id="plate" data-tone="wait" role="status" aria-live="polite">CONECTANDO <i>接続</i></div>
@@ -94,6 +95,22 @@
         <button class="btn" id="btnFechar" type="button">FECHAR <i>閉</i></button></h2>
       <input class="busca" id="busca" type="search" placeholder="filtrar (ex.: core, fan, ssd)" autocomplete="off">
       <div class="sens-lista" id="sensLista"></div>
+    </div>
+  </div>
+
+  <div class="sessoes" id="sessoes" hidden>
+    <div class="sessoes-in">
+      <h2 class="titulo"><span class="jp">記録</span> Sessões de jogo <small id="sesInfo"></small>
+        <button class="btn" id="btnFecharSes" type="button">FECHAR <i>閉</i></button></h2>
+      <div class="ses-corpo">
+        <aside class="ses-lado">
+          <div class="ses-jogos" id="sesJogos"></div>
+          <ol class="ses-lista" id="sesLista"></ol>
+        </aside>
+        <article class="ses-det" id="sesDet">
+          <p class="ses-vazio">Nenhuma sessão ainda. Uma sessão começa quando um jogo fica 30 s com FPS na tela.</p>
+        </article>
+      </div>
     </div>
   </div>
 

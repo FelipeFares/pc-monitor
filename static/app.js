@@ -276,7 +276,7 @@ function render(s) {
   drawFps($("cFps"), hist.fps);
   $("fpsLow").textContent = fpsOn && low != null ? `1% ${fmt(low)}` : "";
   $("fpsSub").textContent = fpsOn
-    ? [pm.app, ftm != null && `${fmt(ftm, 1)} ms`].filter(Boolean).join(" · ")
+    ? [pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === pm.app && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
     : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : "nenhum jogo na tela";
   $("sensFonte").textContent = `${s.fonte === "lhm" ? "LibreHardwareMonitor" : s.fonte === "hwinfo" ? "HWiNFO" : "sem fonte"} · atual / mín / máx`;
   $("pkGpu").textContent = fmt(pico.gpu); $("pkCpu").textContent = fmt(pico.cpu);
@@ -467,3 +467,118 @@ async function puxarSens() {
 $("btnSensores").onclick = () => { $("sensores").hidden = false; puxarSens(); sensTimer = setInterval(puxarSens, 2000); };
 $("btnFechar").onclick = () => { $("sensores").hidden = true; clearInterval(sensTimer); };
 $("busca").oninput = renderSens;
+
+/* ---------------------------------------------------------- sessões de jogo */
+let sesSel = null, sesTimer = null, sesDados = null;
+const dataCurta = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const horas = (s) => (s >= 3600 ? `${(s / 3600).toFixed(1).replace(".", ",")} h` : `${Math.max(1, Math.round(s / 60))} min`);
+const reais = (v) => (v == null ? null : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+
+async function puxarSessoes() {
+  try {
+    sesDados = await (await fetch("/api/sessoes", { cache: "no-store" })).json();
+  } catch (e) { return; }
+  const L = sesDados;
+  $("sesInfo").textContent = L.candidato
+    ? `detectando ${L.candidato.jogo}… começa em ${L.candidato.falta} s`
+    : L.precoKwh ? `energia a R$ ${L.precoKwh.toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}/kWh` : "";
+  $("sesJogos").innerHTML = L.jogos.length
+    ? `<h3>POR JOGO · 合計</h3>` + L.jogos.map((j) => `<div>${esc(j.jogo)}<span>${horas(j.seg)} · ${j.n}×${j.custo != null ? " · " + reais(j.custo) : ""}</span></div>`).join("")
+    : "";
+  $("sesJogos").hidden = !L.jogos.length;
+  $("sesLista").innerHTML = L.sessoes.map((x) => `<li data-id="${x.id}" aria-current="${x.id === sesSel}">
+      <b>${esc(x.jogo)}</b><em>${fmt(x.fps_med)} fps</em>
+      <span>${x.aoVivo ? `<span class="vivo">● AO VIVO</span>` : dataCurta(x.inicio)} · ${dur(x.dur)}</span><em>${x.gpu_tmax != null ? fmt(x.gpu_tmax) + "°" : ""}</em></li>`).join("");
+  if (sesSel == null && L.sessoes.length) sesSel = L.sessoes[0].id;
+  if (sesSel != null) abrirSessao(sesSel, true);
+}
+
+async function abrirSessao(id, silencioso) {
+  sesSel = id;
+  document.querySelectorAll("#sesLista li").forEach((li) => li.setAttribute("aria-current", String(+li.dataset.id === id)));
+  let d;
+  try { d = await (await fetch(`/api/sessoes/${id}`, { cache: "no-store" })).json(); } catch (e) { return; }
+  const quente = (v, lim) => (v == null ? "" : v >= lim.hot ? "quente" : v >= lim.warm ? "morno" : "");
+  const n = (k, v, un, cls = "") => `<div><span class="k">${k}</span><span class="v ${cls}">${v}${un ? `<small>${un}</small>` : ""}</span></div>`;
+  const kwh = d.wh != null ? (d.wh / 1000).toFixed(2).replace(".", ",") : "--";
+  const lim = [d.lim_power_s && `energia ${dur(d.lim_power_s)}`, d.lim_term_s && `temperatura ${dur(d.lim_term_s)}`].filter(Boolean).join(" · ");
+  const rolagem = $("sesDet").scrollTop;
+  $("sesDet").innerHTML = `
+    <h3>${esc(d.jogo)}<small>${d.aoVivo ? "● ao vivo · " : ""}${dataCurta(d.inicio)} · ${dur(d.dur)}</small></h3>
+    <div class="ses-num">
+      ${n("FPS MÉDIO", fmt(d.fps_med))}${n("1% LOW", fmt(d.fps_low1))}${n("MÍNIMO", fmt(d.fps_min), "média 5 s")}
+      ${n("GPU MÁX / MÉD", `${fmt(d.gpu_tmax)}°`, `${fmt(d.gpu_tmed)}°`, quente(d.gpu_tmax, LIM.gpu))}
+      ${n("CPU MÁX / MÉD", `${fmt(d.cpu_tmax)}°`, `${fmt(d.cpu_tmed)}°`, quente(d.cpu_tmax, LIM.cpu))}
+      ${n("CONSUMO MÉDIO", fmt((d.gpu_wmed || 0) + (d.cpu_wmed || 0)), "W GPU+CPU")}
+      ${n("ENERGIA", kwh, "kWh")}${d.custo != null ? n("CUSTO", reais(d.custo), "estimado") : ""}
+      ${n("LIMITADA", lim ? dur((d.lim_power_s || 0) + (d.lim_term_s || 0)) : "não", lim, lim ? "morno" : "")}
+    </div>
+    <canvas class="ses-graf" id="cSes"></canvas>
+    <div class="ses-leg"><span><i style="background:#5ee39b"></i>FPS</span><span><i style="background:#f08724"></i>GPU °C</span><span><i style="background:#4c96ff"></i>CPU °C</span><span>${d.pontos.length ? "" : "gráfico apagado (mais de 90 dias)"}</span></div>`;
+  $("sesDet").scrollTop = rolagem;
+  desenharSessao($("cSes"), d.pontos);
+  if (!silencioso) $("sesDet").scrollTop = 0;
+}
+
+/* gráfico da sessão inteira: FPS (área verde, escala à esquerda) e temperaturas (linhas, 25–100 °C) */
+function desenharSessao(canvas, pts) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, ht = canvas.clientHeight;
+  if (!w || !ht) return;
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr);
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.font = "10px 'Share Tech Mono', monospace";
+  if (pts.length < 2) { c.fillStyle = "rgba(244,232,220,.3)"; c.textAlign = "center"; c.fillText("sem pontos ainda", w / 2, ht / 2); return; }
+  const padL = 30, padR = 30, padT = 6, padB = 16, W = w - padL - padR, H = ht - padT - padB;
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0], span = Math.max(1, t1 - t0);
+  const x = (t) => padL + ((t - t0) / span) * W;
+  const fpsVals = pts.map((p) => p[1]).filter((v) => v != null);
+  const top = Math.max(60, Math.ceil((Math.max(0, ...fpsVals) * 1.1) / 30) * 30);
+  const yF = (v) => padT + H * (1 - Math.min(v, top) / top);
+  const yT = (v) => padT + H * (1 - (Math.min(Math.max(v, G_MIN), G_MAX) - G_MIN) / (G_MAX - G_MIN));
+  // grade e escalas
+  c.strokeStyle = "rgba(240,135,36,.12)"; c.lineWidth = 1; c.fillStyle = "rgba(244,232,220,.4)";
+  c.textBaseline = "middle";
+  for (const ref of [30, 60, 120, 144, 240].filter((r) => r < top)) {
+    const yy = Math.round(yF(ref)) + 0.5; c.beginPath(); c.moveTo(padL, yy); c.lineTo(w - padR, yy); c.stroke();
+    c.textAlign = "right"; c.fillText(ref, padL - 4, yy);
+  }
+  c.textAlign = "left";
+  for (const t of [40, 60, 80]) c.fillText(t + "°", w - padR + 4, yT(t));
+  // eixo do tempo: minutos desde o começo
+  c.textAlign = "center"; c.textBaseline = "top";
+  const passo = [60, 300, 600, 900, 1800, 3600, 7200].find((s) => span / s <= 8) || 14400;
+  for (let s = passo; s < span; s += passo) {
+    const xx = Math.round(x(t0 + s)) + 0.5;
+    c.beginPath(); c.moveTo(xx, padT); c.lineTo(xx, padT + H); c.stroke();
+    c.fillText(s >= 3600 ? `${(s / 3600).toFixed(s % 3600 ? 1 : 0)}h` : `${s / 60}m`, xx, padT + H + 3);
+  }
+  // linhas (quebram onde não há dado ou o tempo pula mais de 30 s)
+  const linha = (idx, y, cor, larg, area) => {
+    let seg = [];
+    const fecha = () => {
+      if (seg.length > 1) {
+        if (area) {
+          c.beginPath(); c.moveTo(seg[0][0], padT + H); seg.forEach(([a, b]) => c.lineTo(a, b)); c.lineTo(seg[seg.length - 1][0], padT + H); c.closePath();
+          const gr = c.createLinearGradient(0, padT, 0, padT + H); gr.addColorStop(0, "rgba(94,227,155,.28)"); gr.addColorStop(1, "rgba(94,227,155,.02)");
+          c.fillStyle = gr; c.fill();
+        }
+        c.beginPath(); seg.forEach(([a, b], i) => (i ? c.lineTo(a, b) : c.moveTo(a, b))); c.strokeStyle = cor; c.lineWidth = larg; c.stroke();
+      }
+      seg = [];
+    };
+    pts.forEach((p, i) => {
+      if (p[idx] == null || (i && p[0] - pts[i - 1][0] > 30)) fecha();
+      if (p[idx] != null) seg.push([x(p[0]), y(p[idx])]);
+    });
+    fecha();
+  };
+  linha(1, yF, "#5ee39b", 1.6, true);
+  linha(3, yT, "#f08724", 1.6);
+  linha(4, yT, "#4c96ff", 1.3);
+}
+
+$("sesLista").addEventListener("click", (e) => { const li = e.target.closest("li[data-id]"); if (li) abrirSessao(+li.dataset.id); });
+$("btnSessoes").onclick = () => { $("sessoes").hidden = false; puxarSessoes(); sesTimer = setInterval(puxarSessoes, 10000); };
+$("btnFecharSes").onclick = () => { $("sessoes").hidden = true; clearInterval(sesTimer); };
+addEventListener("resize", () => { if (!$("sessoes").hidden && sesSel != null) abrirSessao(sesSel, true); });

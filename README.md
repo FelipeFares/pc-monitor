@@ -105,6 +105,27 @@ GitHub e pode guardar endereços da sua rede e chaves de API.
 - **`g5`**: `url` de um `status.json` de um servidor de casa, no formato do portal G5
   (`containers.parados`, `servicos`, `discos.*.uso_pct`). Sem URL, esses alertas não existem.
 
+## Sessões de jogo
+
+O botão **SESSÕES** abre o histórico. Cada jogo vira uma sessão:
+
+- **começa** quando o mesmo jogo fica 30 s com FPS na tela;
+- **termina** quando o jogo some por 2 minutos, então alt-tab e telas de carregamento não cortam a sessão;
+- um jogo diferente por 30 s fecha a sessão atual e abre outra.
+
+O resumo mostra FPS médio, 1% low (do frametime da sessão inteira) e mínimo (média de 5 s),
+temperatura máxima e média da GPU e da CPU, consumo médio, quanto tempo a GPU ficou limitada por energia ou
+temperatura, energia gasta e um gráfico da sessão inteira (FPS, GPU e CPU). No alto ficam as horas por jogo.
+Durante o jogo, o quadro de FPS mostra há quanto tempo a sessão está rolando.
+
+**Custo de energia:** com `energia.preco_kwh` no `config.local.json` (o preço do kWh da sua conta, com
+impostos), o painel mostra o custo estimado de cada sessão. A conta usa o consumo medido da GPU e da CPU,
+mais uma estimativa do resto do PC (`resto_w`, padrão 60 W), dividido pela eficiência da fonte
+(`eficiencia_fonte`, padrão 0,9). É uma aproximação, não a leitura da tomada.
+
+O histórico fica em `dados/sessoes.db` (SQLite), só no seu PC. Os resumos ficam para sempre; os pontos do
+gráfico são apagados depois de 90 dias.
+
 ## De onde vêm os dados
 
 | Dado | Fonte |
@@ -138,6 +159,8 @@ instalar.cmd / instalar.ps1   instalador (dois cliques no .cmd)
 desinstalar.ps1               tira o atalho e para o painel
 iniciar.vbs                   inicia o servidor escondido (é o que o atalho do Windows chama)
 server.py                     servidor (porta 8090): coleta os dados e entrega a página
+sessoes.py                    detecta as sessões de jogo e guarda o histórico
+dados/                        histórico das sessões (criado na primeira vez; não vai para o GitHub)
 static/                       a página: index.html, style.css, app.js, fontes, ícones, manifest, service worker
 LibreHardwareMonitor/         LibreHardwareMonitor v0.9.6 (já configurado)
 PresentMon/                   PresentMon 2.6.1 (Intel)
