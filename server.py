@@ -487,8 +487,142 @@ def read_baterias():
     return {"idade": round(idade) if idade is not None else None, "devices": devs}
 
 
+# ----------------------------------------------------------- configuração local
+# config.local.json fica fora do GitHub (chaves de API, endereços da sua rede).
+# Veja config.exemplo.json. Mudanças valem sem reiniciar o painel.
+CONFIG_PATH = os.path.join(ROOT, "config.local.json")
+CONFIG_PADRAO = {
+    "alertas": {
+        "gpu_temp": 83,           # °C
+        "cpu_temp": 90,           # °C
+        "bateria": 15,            # % ou menos
+        "gpu_termico_s": 10,      # segundos seguidos limitada por temperatura
+        "g5_disco": 90,           # % de uso de um disco do servidor
+        "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
+    },
+    "g5": {"url": None},          # ex.: http://192.168.0.10/status.json
+}
+_cfg = {"mtime": None, "dados": CONFIG_PADRAO}
+
+
+def _mesclar(base, extra):
+    out = dict(base)
+    for k, v in (extra or {}).items():
+        out[k] = _mesclar(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def config():
+    try:
+        mt = os.path.getmtime(CONFIG_PATH)
+    except OSError:
+        mt = None
+    if mt != _cfg["mtime"]:
+        _cfg["mtime"] = mt
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as f:
+                _cfg["dados"] = _mesclar(CONFIG_PADRAO, json.load(f))
+        except (OSError, ValueError):
+            _cfg["dados"] = CONFIG_PADRAO
+    return _cfg["dados"]
+
+
+# ------------------------------------------------------- servidor G5 (opcional)
+class G5Reader(threading.Thread):
+    """Lê o status.json do portal do servidor a cada 15 s, se configurado."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.dados, self.ok_em, self.falhas = None, None, 0
+
+    def run(self):
+        while True:
+            url = config()["g5"].get("url")
+            if url:
+                try:
+                    with urllib.request.urlopen(url, timeout=5) as r:
+                        self.dados = json.load(r)
+                    self.ok_em, self.falhas = time.time(), 0
+                except Exception:
+                    self.falhas += 1
+            else:
+                self.dados, self.ok_em, self.falhas = None, None, 0
+            time.sleep(15)
+
+    def snapshot(self):
+        if not config()["g5"].get("url"):
+            return None
+        d = self.dados or {}
+        discos = {k: v.get("uso_pct") for k, v in (d.get("discos") or {}).items() if isinstance(v, dict)}
+        return {
+            "online": self.falhas < 3,  # 3 falhas seguidas (45 s) antes de alarmar
+            "idade": round(time.time() - self.ok_em) if self.ok_em else None,
+            "temp": d.get("temp_c"), "cpu": d.get("cpu_pct"),
+            "containers": d.get("containers"),
+            "foraDoAr": sorted(k for k, v in (d.get("servicos") or {}).items() if v is False),
+            "discos": discos,
+            "torrent": d.get("torrent"),
+        }
+
+
+# ---------------------------------------------------------------------- alertas
+class Alertas:
+    """Regras de alerta. O tablet cuida do som, do pisca e do silêncio."""
+
+    def __init__(self):
+        self.ativos = {}          # id -> desde (timestamp)
+        self.termico_desde = None
+
+    def avaliar(self, snap, g5):
+        lim = config()["alertas"]
+        agora = time.time()
+        novos = {}  # id -> (nivel, titulo, detalhe)
+
+        def temp(id_, nome, valor, limite):
+            if valor is None:
+                return
+            ja = id_ in self.ativos
+            if valor >= limite or (ja and valor > limite - lim["folga"]):
+                novos[id_] = ("critico", f"{nome} {round(valor)}°C", f"limite {limite}°C")
+
+        temp("gpu_temp", "GPU", (snap.get("gpu") or {}).get("temp"), lim["gpu_temp"])
+        temp("cpu_temp", "CPU", (snap.get("cpu") or {}).get("temp"), lim["cpu_temp"])
+
+        if "TÉRMICO" in ((snap.get("gpu") or {}).get("limits") or []):
+            self.termico_desde = self.termico_desde or agora
+            seg = agora - self.termico_desde
+            if seg >= lim["gpu_termico_s"]:
+                novos["gpu_termico"] = ("critico", "GPU limitada por temperatura", f"há {round(seg)} s")
+        else:
+            self.termico_desde = None
+
+        for d in ((snap.get("baterias") or {}).get("devices") or []):
+            p = d.get("percent")
+            if p is not None and p <= lim["bateria"] and not d.get("charging") and d.get("connected") is not False:
+                novos[f"bat:{d.get('name')}"] = ("aviso", f"Bateria {p}%", d.get("name") or "dispositivo")
+
+        if g5:
+            if not g5["online"]:
+                novos["g5_off"] = ("critico", "Servidor G5 sem resposta", "o portal não responde")
+            else:
+                parados = (g5.get("containers") or {}).get("parados") or []
+                if parados:
+                    novos["g5_cont"] = ("critico", f"G5: {len(parados)} container(s) parado(s)",
+                                        ", ".join(map(str, parados[:4])))
+                if g5["foraDoAr"]:
+                    novos["g5_serv"] = ("critico", "G5: serviço fora do ar", ", ".join(g5["foraDoAr"][:4]))
+                for nome, uso in g5["discos"].items():
+                    if uso is not None and uso >= lim["g5_disco"]:
+                        novos[f"g5_disco:{nome}"] = ("aviso", f"G5: disco {nome} em {uso}%", f"limite {lim['g5_disco']}%")
+
+        self.ativos = {k: self.ativos.get(k, agora) for k in novos}
+        return [{"id": k, "nivel": n, "titulo": t, "detalhe": dt, "desde": self.ativos[k]}
+                for k, (n, t, dt) in novos.items()]
+
+
 # --------------------------------------------------------------------- amostragem
-def sampler(gpu, fps):
+def sampler(gpu, fps, g5):
+    alertas = Alertas()
     q = Pdh()
     q.add("cpu", r"\Processor Information(_Total)\% Processor Utility")
     q.add("cpuTime", r"\Processor Information(_Total)\% Processor Time")
@@ -561,6 +695,8 @@ def sampler(gpu, fps):
             snap["cpu"]["power"] = hws["cpuPower"]
             snap["cpu"]["pClock"] = hws["pClock"]
             snap["cpu"]["eClock"] = hws["eClock"]
+        snap["g5"] = g5.snapshot()
+        snap["alertas"] = alertas.avaliar(snap, snap["g5"])
         with state_lock:
             state.clear()
             state.update(snap)
@@ -613,7 +749,9 @@ def main():
     gpu.start()
     fps = FpsReader(args.port)
     fps.start()
-    threading.Thread(target=sampler, args=(gpu, fps), daemon=True).start()
+    g5 = G5Reader()
+    g5.start()
+    threading.Thread(target=sampler, args=(gpu, fps, g5), daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print(f"PC Monitor em http://0.0.0.0:{args.port}")
     srv.serve_forever()

@@ -97,6 +97,17 @@
     </div>
   </div>
 
+  <div class="alarme" id="alarme" hidden role="alertdialog" aria-labelledby="alarmeTitulo">
+    <div class="alarme-faixa"></div>
+    <div class="alarme-caixa">
+      <div class="alarme-kanji">警報</div>
+      <h2 id="alarmeTitulo">ALERTA</h2>
+      <ul id="alarmeLista"></ul>
+      <p class="alarme-toque">TOQUE PARA SILENCIAR <i>· 5 min</i></p>
+      <p class="alarme-som" id="alarmeSom" hidden>toque uma vez na tela para liberar o som</p>
+    </div>
+    <div class="alarme-faixa"></div>
+  </div>
   <video id="awake" src="awake.mp4" muted loop playsinline autoplay disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
 </div>
 <script src="app.js"></script>

@@ -1,0 +1,25 @@
+{
+  "_leia": "Copie para config.local.json e mude o que quiser. Tudo é opcional: o que faltar usa o padrão abaixo. O config.local.json não vai para o GitHub.",
+
+  "alertas": {
+    "gpu_temp": 83,
+    "cpu_temp": 90,
+    "bateria": 15,
+    "gpu_termico_s": 10,
+    "g5_disco": 90,
+    "folga": 3
+  },
+
+  "g5": {
+    "url": null
+  },
+
+  "energia": {
+    "preco_kwh": null
+  },
+
+  "jellyfin": {
+    "url": null,
+    "api_key": null
+  }
+}

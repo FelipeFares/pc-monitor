@@ -2,6 +2,9 @@
 LibreHardwareMonitor/
 PresentMon/
 
+# configuração deste PC (chaves de API, endereços da rede): nunca no GitHub
+config.local.json
+
 # gerados
 __pycache__/
 *.pyc
