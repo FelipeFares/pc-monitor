@@ -15,7 +15,9 @@
   },
 
   "energia": {
-    "preco_kwh": null
+    "preco_kwh": null,
+    "resto_w": 60,
+    "eficiencia_fonte": 0.9
   },
 
   "jellyfin": {
