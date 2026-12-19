@@ -10,6 +10,7 @@ O código-fonte e o texto completo de cada licença estão nos links abaixo.
 | League Gothic (fonte) | — | SIL Open Font License 1.1 | https://fonts.google.com/specimen/League+Gothic |
 | Barlow Condensed (fonte) | — | SIL Open Font License 1.1 | https://fonts.google.com/specimen/Barlow+Condensed |
 | Share Tech Mono (fonte) | — | SIL Open Font License 1.1 | https://fonts.google.com/specimen/Share+Tech+Mono |
+| cryptography (Python, opcional: cria o certificado do https; não vem no zip) | — | Apache-2.0 ou BSD | https://cryptography.io |
 
 Conferência dos binários baixados (SHA-256, igual ao publicado no GitHub de cada projeto):
 

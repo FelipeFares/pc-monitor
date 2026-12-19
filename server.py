@@ -21,9 +21,10 @@ import subprocess
 import threading
 import time
 import urllib.request
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler
 
 import controles
+import https_local
 from ventoinhas import Ventoinhas
 from sessoes import Sessoes
 
@@ -523,6 +524,7 @@ CONFIG_PADRAO = {
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
     "g5": {"url": None, "nome": None},  # ex.: http://192.168.0.10/status.json, "Servidor"
+    "https": True,                    # https com certificado próprio do PC (dados/https); precisa do cryptography
     "controles": {"ligado": False},   # liga os botões que mexem no PC (mídia, volume, energia, fechar jogo)
     "energia": {
         "preco_kwh": None,        # R$ por kWh com impostos; sem ele, o custo não aparece
@@ -763,6 +765,39 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _http_simples(self):
+        """Com o https ligado, o http (sem TLS) de outro aparelho só entrega o ca.crt e manda o
+        resto para o https. No próprio PC o http continua normal. Devolve True se já respondeu."""
+        if self.server.tls is None or https_local.eh_https(self) or self.client_address[0] in ("127.0.0.1", "::1"):
+            return False
+        if self.path.split("?")[0] == "/ca.crt":
+            self._ca()
+            return True
+        host = self.headers.get("Host") or "localhost"
+        self.send_response(301)
+        self.send_header("Location", f"https://{host}{self.path}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
+    def _ca(self):
+        try:
+            with open(os.path.join(ROOT, "dados", "https", "ca.crt"), "rb") as f:
+                corpo = f.read()
+        except OSError:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-x509-ca-cert")
+        self.send_header("Content-Disposition", 'attachment; filename="pcmonitor-ca.crt"')
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def do_HEAD(self):
+        if self._http_simples():
+            return
+        return super().do_HEAD()
+
     def _json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
         self.send_response(status)
@@ -773,6 +808,10 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self._http_simples():
+            return
+        if self.path.split("?")[0] == "/ca.crt":
+            return self._ca()
         if self.path.startswith("/api/stats"):
             with state_lock:
                 snap = {k: v for k, v in state.items() if k != "_raw"}
@@ -806,6 +845,8 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self._http_simples():
+            return
         if self.path != "/api/controle":
             return self.send_error(404)
         # cabeçalho próprio: um site qualquer aberto no navegador não consegue mandar (o CORS barra)
@@ -888,8 +929,13 @@ def main():
     Handler.ven = ven = Ventoinhas(os.path.join(ROOT, "dados"), config, temperaturas)
     ven.start()
     threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes, win, jf, ven), daemon=True).start()
-    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    print(f"PC Monitor em http://0.0.0.0:{args.port}")
+    tls = None
+    if config().get("https", True):
+        tls, motivo = https_local.preparar(os.path.join(ROOT, "dados", "https"))
+        if tls is None:
+            print("HTTPS desligado:", motivo)
+    srv = https_local.Servidor(("0.0.0.0", args.port), Handler, tls)
+    print(f"PC Monitor em {'https' if tls else 'http'}://{https_local.ips_do_pc()[0]}:{args.port}")
     srv.serve_forever()
 
 

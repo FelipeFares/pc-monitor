@@ -31,7 +31,8 @@ ou baixe os dois dos sites oficiais, listados em [TERCEIROS.md](TERCEIROS.md).
 
 - **Windows 10/11**
 - **Python 3.10+**, instalado em https://www.python.org/downloads/ com a opção **Add python.exe to PATH** marcada.
-  O servidor usa só a biblioteca padrão do Python, então não precisa de `pip install`.
+  O servidor usa a biblioteca padrão do Python. Só o **https** (para instalar como app no tablet) precisa de um pacote:
+  `python -m pip install cryptography`. Sem ele, o painel funciona em http.
 - **Placa de vídeo NVIDIA** para os dados da GPU (lidos pelo `nvidia-smi`, que vem com o driver).
   Com GPU AMD ou Intel, o painel funciona, mas o quadro da GPU fica vazio.
 - Tablet ou celular na **mesma rede** do PC.
@@ -42,13 +43,13 @@ ou baixe os dois dos sites oficiais, listados em [TERCEIROS.md](TERCEIROS.md).
    Sem isso, o Windows bloqueia os programas que vieram da internet.
 2. Extraia numa pasta **fixa**, por exemplo `C:\PC-Monitor`. Se mover a pasta depois, rode o instalador de novo.
 3. Dois cliques em **`instalar.cmd`**. Ele:
-   - confere o Python e o `nvidia-smi`;
+   - confere o Python, o pacote `cryptography` (do https) e o `nvidia-smi`;
    - pede permissão de administrador **uma vez** para:
      - colocar seu usuário no grupo **Usuários de log de desempenho** (*Performance Log Users*), que o leitor de FPS exige;
      - liberar a porta **8090** no firewall, só para a rede local;
    - cria o atalho na pasta **Inicializar**, para o painel abrir junto com o Windows;
    - abre o **LibreHardwareMonitor**: aceite o pedido do Windows e a instalação do driver **PawnIO**, que lê os sensores;
-   - mostra o endereço para abrir no tablet, por exemplo `http://192.168.0.50:8090`.
+   - mostra o endereço para abrir no tablet, por exemplo `https://192.168.0.50:8090`.
 4. No LibreHardwareMonitor (ícone perto do relógio): **Options → Run On Windows Startup**.
 5. **Reinicie o Windows** uma vez. A permissão do FPS só passa a valer depois de entrar de novo.
 
@@ -60,7 +61,7 @@ ou **IP fixo** e reserve o IP atual do PC.
 
 ## No tablet
 
-- Abra `http://IP-DO-PC:8090` no Chrome.
+- Abra `https://IP-DO-PC:8090` no Chrome (antes, instale o certificado no tablet uma vez: veja abaixo).
 - **MODO JOGO**: deixa a página em tela cheia.
 - **TELA ACESA** (verde): a página impede a tela de apagar. Ela toca um vídeo preto, mudo e invisível
   que cobre a tela por trás do painel, porque o Chrome só respeita vídeos que ocupam mais de 20% da tela.
@@ -68,15 +69,34 @@ ou **IP fixo** e reserve o IP atual do PC.
 - **SENSORES**: lista todas as leituras do LibreHardwareMonitor, com busca.
 - **PICO SESSÃO → zerar**: zera as temperaturas máximas registradas.
 
-### Abrir como app, em tela cheia de verdade (opcional)
+### HTTPS e o certificado no tablet (uma vez só)
 
-O Chrome só instala sites com https, mas uma opção dele libera um endereço da rede local:
+O painel usa **https** com um certificado próprio do PC. É isso que deixa o Chrome instalar o painel como app de verdade,
+sem mexer em `chrome://flags`. Na primeira vez, o servidor cria em `dados\https\` uma "autoridade" (CA) só deste PC
+e um certificado com o IP do PC. Se o IP mudar, ele refaz o certificado sozinho com a mesma CA, e o tablet não precisa
+de nada de novo.
 
-1. No Chrome do tablet, abra `chrome://flags` e procure **Insecure origins treated as secure**.
-2. Escreva `http://IP-DO-PC:8090`, mude para **Enabled** e toque em **Relaunch**.
-3. Abra o painel → ⋮ → **Instalar app**.
-4. Abra pelo ícone **PC Monitor**. Ele abre em tela cheia e deitado, e a tela não apaga, porque o app usa o recurso
-   oficial do navegador para manter a tela acesa.
+Para o tablet confiar no painel, instale a CA nele **uma vez**:
+
+1. No tablet, abra `http://IP-DO-PC:8090/ca.crt` (com **http**). O Chrome baixa o `pcmonitor-ca.crt`.
+2. **Configurações → Segurança e privacidade → Mais configurações de segurança → Instalar do armazenamento do
+   dispositivo → Certificado CA** → **Instalar mesmo assim** → confirme com o PIN ou a digital → escolha o `pcmonitor-ca.crt`.
+   (O caminho muda um pouco entre aparelhos; procure "certificado CA" na busca das Configurações.)
+3. Feche e abra o Chrome, e abra `https://IP-DO-PC:8090`. Não pode aparecer aviso de segurança.
+
+A chave da CA (`dados\https\ca.key`) nunca sai do PC e não vai para o GitHub. Para tirar do tablet:
+Configurações → Segurança → Credenciais do usuário. No próprio PC, `http://127.0.0.1:8090` continua funcionando;
+na rede local, o `http://` só entrega o `ca.crt` e manda o resto para o `https://`.
+Para desligar o https, ponha `"https": false` no `config.local.json`.
+
+### Abrir como app, em tela cheia de verdade
+
+Com o certificado instalado: abra `https://IP-DO-PC:8090` no Chrome do tablet → ⋮ → **Instalar e criar atalho** →
+**Instalar**. Abra pelo ícone **PC • Central de Combate**: ele abre em tela cheia e deitado, e a tela não apaga, porque
+o app usa o recurso oficial do navegador para manter a tela acesa.
+
+Se você já tinha instalado o app pelo jeito antigo (`http://` com `chrome://flags`), desinstale esse e instale de novo
+pelo `https://`; senão ele abre com a barra do Chrome.
 
 ## Alertas
 
@@ -225,6 +245,7 @@ instalar.cmd / instalar.ps1   instalador (dois cliques no .cmd)
 desinstalar.ps1               tira o atalho e para o painel
 iniciar.vbs                   inicia o servidor escondido (é o que o atalho do Windows chama)
 server.py                     servidor (porta 8090): coleta os dados e entrega a página
+https_local.py                https com certificado próprio do PC (cria a CA e o certificado em dados/https)
 sessoes.py                    detecta as sessões de jogo e guarda o histórico
 controles.py                  controles do PC, mídia do Windows e Jellyfin
 ventoinhas.py                 curva das ventoinhas do gabinete (Padrão/Máximo)
@@ -243,6 +264,7 @@ TERCEIROS.md                  licenças dos programas e fontes incluídos
 
 | Sintoma | Solução |
 |---|---|
+| Aviso de segurança no https | Instale o `ca.crt` no tablet (seção HTTPS). Depois de trocar o IP do PC, feche e abra o painel. |
 | O tablet não abre a página | Confira o IP (`ipconfig`) e se o tablet está na mesma rede. Rode o `instalar.cmd` de novo para recriar a regra do firewall. |
 | Aviso "SENSORES DESLIGADOS" | Abra o LibreHardwareMonitor e ative *Options → Run On Windows Startup*. |
 | FPS diz "sem permissão: reinicie o Windows" | Reinicie: o grupo novo só vale depois de entrar de novo. |
