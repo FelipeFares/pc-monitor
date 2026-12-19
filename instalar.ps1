@@ -51,6 +51,12 @@ if (-not $py) {
   exit 1
 }
 Write-Host "ok: $($py.Source)"
+$pyc = Get-Command python, py -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($pyc) {
+  & $pyc.Source -c "import cryptography" 2>$null
+  if ($LASTEXITCODE -eq 0) { Write-Host "ok: cryptography (https)" }
+  else { Write-Host "aviso: falta o pacote cryptography; sem ele o painel fica em http e não instala como app no tablet. Rode: python -m pip install cryptography" -ForegroundColor Yellow }
+}
 
 Passo "Conferindo a placa de vídeo NVIDIA"
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { Write-Host "ok: nvidia-smi encontrado" }
@@ -84,6 +90,7 @@ Start-Process wscript.exe -ArgumentList "`"$raiz\iniciar.vbs`""
 Start-Sleep 3
 $ips = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -match '^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))' -and $_.PrefixOrigin -ne 'WellKnown' }
 Write-Host "`nPronto! Abra no tablet/celular (mesma rede Wi-Fi):" -ForegroundColor Green
-foreach ($ip in $ips) { Write-Host "   http://$($ip.IPAddress):8090   ($($ip.InterfaceAlias))" -ForegroundColor Green }
+foreach ($ip in $ips) { Write-Host "   https://$($ip.IPAddress):8090   ($($ip.InterfaceAlias))" -ForegroundColor Green }
+Write-Host "Na primeira vez, instale o certificado no tablet: abra http://IP-DO-PC:8090/ca.crt nele (README, seção HTTPS)."
 Write-Host "`nO FPS só aparece depois de reiniciar o Windows (a permissão nova vale a partir do próximo login)."
 Start-Process "http://127.0.0.1:8090"
