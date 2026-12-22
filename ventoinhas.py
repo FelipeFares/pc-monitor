@@ -9,7 +9,7 @@ Modos:
   curva   o painel controla pela temperatura (botão PADRÃO)
   maximo  100% (botão MÁXIMO)
 
-Segurança: sem temperatura por 10 s, ou erro ao ler, vai a 100%. Sobe na hora, desce devagar.
+Segurança: temperatura que parou de chegar por 10 s leva a 100% as ventoinhas que dependem dela. Sobe na hora, desce devagar.
 O modo fica salvo em dados/ventoinhas.json e vale até o PC reiniciar.
 """
 
@@ -26,6 +26,7 @@ LHM = "http://127.0.0.1:8085"
 # curvas padrão parecidas com a de uma BIOS comum: [temperatura °C, %]
 CURVA_CPU = [[0, 35], [50, 35], [70, 60], [80, 85], [88, 100]]
 CURVA_GABINETE = [[0, 60], [65, 60], [78, 80], [86, 100]]
+SEM_TEMP_S = 10      # segundos sem temperatura até ir a 100%
 DESCE_POR_S = 2.0   # % por segundo, para não ficar sobe-desce
 
 
@@ -53,7 +54,8 @@ class Ventoinhas(threading.Thread):
         self.arq = os.path.join(pasta, "ventoinhas.json")
         self.modo, self.erro, self.lista = "bios", None, []   # lista: [{id, nome, fonte, curva, alvo, rpm}]
         self.lock = threading.Lock()
-        self.sem_temp_desde = None
+        self.vistas = {}      # "cpu"/"gpu" -> última vez que houve leitura (só as que já apareceram)
+        self.inicio = None
         try:
             d = json.load(open(self.arq, encoding="utf-8"))
             if abs(d.get("boot", 0) - boot_ts()) <= 240 and d.get("modo") in ("curva", "maximo"):
@@ -130,6 +132,40 @@ class Ventoinhas(threading.Thread):
         t = cpu if f["fonte"] == "cpu" else gpu if f["fonte"] == "gpu" else max(x for x in (cpu, gpu) if x is not None)
         return max(0.0, min(100.0, interpolar(f["curva"], t)))
 
+    def _faltando(self, fonte, temps, agora):
+        """Há quantos segundos falta a temperatura de que esta ventoinha depende (None = não falta).
+        No "max", uma fonte que nunca apareceu (PC sem leitura de GPU) não conta como falta."""
+        lidas = {k: v for k, v in zip(("cpu", "gpu"), temps) if v is not None}
+        if fonte == "max":
+            precisa = set(self.vistas) or {"cpu"}
+        else:
+            precisa = {fonte}
+        return max([agora - self.vistas.get(k, self.inicio) for k in precisa if k not in lidas], default=None)
+
+    def passo(self, agora):
+        temps = self.temperaturas()
+        if self.inicio is None:
+            self.inicio = agora
+        for k, v in zip(("cpu", "gpu"), temps):
+            if v is not None:
+                self.vistas[k] = agora
+        with self.lock:
+            for f in self.lista:
+                falta = None if self.modo == "maximo" else self._faltando(f["fonte"], temps, agora)
+                if falta is None:
+                    novo = self._alvo(f, temps)
+                elif falta > SEM_TEMP_S:
+                    novo = 100.0
+                else:
+                    continue       # espera um pouco antes de entrar em pane
+                antigo = f["alvo"]
+                if antigo is not None and novo < antigo:
+                    novo = max(novo, antigo - DESCE_POR_S)
+                novo = round(novo, 1)
+                if antigo is None or abs(novo - antigo) >= 1 or (novo == 100 and antigo != 100):
+                    self._set(f["id"], novo)
+                    f["alvo"] = novo
+
     def run(self):
         while True:
             try:
@@ -137,27 +173,7 @@ class Ventoinhas(threading.Thread):
                 if self.modo != "bios" and ligado:
                     if not self.lista:
                         self.lista = self._descobrir()
-                    cpu, gpu = self.temperaturas()
-                    if cpu is None and gpu is None:
-                        self.sem_temp_desde = self.sem_temp_desde or time.time()
-                    else:
-                        self.sem_temp_desde = None
-                    pane = self.sem_temp_desde and time.time() - self.sem_temp_desde > 10
-                    with self.lock:
-                        for f in self.lista:
-                            if pane or (f["fonte"] == "cpu" and cpu is None) or (f["fonte"] == "gpu" and gpu is None):
-                                novo = 100.0
-                            elif self.sem_temp_desde:
-                                continue   # espera um pouco antes de entrar em pane
-                            else:
-                                novo = self._alvo(f, (cpu, gpu))
-                            antigo = f["alvo"]
-                            if antigo is not None and novo < antigo:
-                                novo = max(novo, antigo - DESCE_POR_S)
-                            novo = round(novo, 1)
-                            if antigo is None or abs(novo - antigo) >= 1 or (novo == 100 and antigo != 100):
-                                self._set(f["id"], novo)
-                                f["alvo"] = novo
+                    self.passo(time.monotonic())
                     self.erro = None
             except Exception as e:
                 self.erro = str(e)

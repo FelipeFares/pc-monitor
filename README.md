@@ -172,7 +172,7 @@ A terceira tela deixa o tablet mexer no PC:
   - **Padrão:** a 1ª ventoinha (normalmente o CPU_FAN) segue a temperatura da CPU, de 35% a 100%.
     As outras seguem a maior entre CPU e GPU, de 60% a 100%.
   - **Máximo:** tudo a 100%.
-  - **Segurança:** se a temperatura parar de chegar, tudo vai a 100%. A velocidade sobe na hora e desce
+  - **Segurança:** se a temperatura parar de chegar por 10 s, as ventoinhas que dependem dela vão a 100%. A velocidade sobe na hora e desce
     devagar. Se o painel fechar, as ventoinhas ficam na última velocidade até ele abrir de novo
     (ele volta ao mesmo modo) ou até o PC reiniciar.
   - **Ajuste fino** (opcional) no `config.local.json`. A chave é o *id* do controle no LibreHardwareMonitor;
@@ -189,7 +189,9 @@ O cartão de mídia também aparece no modo ocioso quando algo está tocando.
 
 **Os controles vêm desligados.** Para ligar, coloque `"controles": {"ligado": true}` no `config.local.json`.
 Qualquer aparelho que abra o painel na sua rede passa a poder usar esses botões, então só ligue numa rede
-de confiança. O servidor recusa pedidos de controle que não venham da própria página do painel.
+de confiança. O servidor recusa pedidos de controle que não venham da própria página do painel, e só responde quando ela é
+aberta pelo IP ou pelo nome do PC. Se você usa outro nome (DNS próprio, VPN), acrescente-o:
+`"enderecos": ["pc.minharede.net"]` no `config.local.json`.
 
 ## Sessões de jogo
 
@@ -197,7 +199,11 @@ A aba **SESSÕES** (ou deslizar a tela para a esquerda) mostra o histórico. Cad
 
 - **começa** quando o mesmo jogo fica 30 s com FPS na tela;
 - **termina** quando o jogo some por 2 minutos, então alt-tab e telas de carregamento não cortam a sessão;
-- um jogo diferente por 30 s fecha a sessão atual e abre outra.
+- um jogo diferente por 30 s fecha a sessão atual e abre outra;
+- programas com menos de 10 FPS de média não contam.
+
+Se um programa comum entrar no histórico, abra a sessão dele e toque em **não é jogo**: ele some das listas e
+não conta mais. Nada é apagado: em **Não são jogos**, o botão **é jogo** traz tudo de volta.
 
 O resumo mostra FPS médio, 1% low (do frametime da sessão inteira) e mínimo (média de 5 s),
 temperatura máxima e média da GPU e da CPU, consumo médio, quanto tempo a GPU ficou limitada por energia ou
@@ -236,7 +242,9 @@ aparelho está dormindo ou desconectado. Sem o BatteryHub, a faixa não aparece.
   Se ele estiver fechado, o painel tenta o **HWiNFO64** com *Shared Memory Support* ligado.
   Na versão gratuita do HWiNFO, esse recurso desliga sozinho depois de 12 horas.
 - O FPS segue o jogo **em foco**. Navegadores, Discord, Steam e similares são ignorados
-  (lista `FPS_IGNORE` em `server.py`).
+  (lista `FPS_IGNORE` em `server.py`), e também o que você marcar como **não é jogo**.
+- Leitura com mais de 10 s não vale: o número vira `--`. Se a coleta inteira parar, a tela apaga e a placa do
+  topo mostra **DADOS PARADOS**.
 
 ## Arquivos
 
@@ -255,6 +263,7 @@ static/                       a página: index.html, style.css, app.js, fontes, 
 LibreHardwareMonitor/         LibreHardwareMonitor v0.9.6 (já configurado)
 PresentMon/                   PresentMon 2.6.1 (Intel)
 docs/                         capturas de tela
+tests/                        testes (`python -m unittest`)
 extras/                       configuração padrão do LibreHardwareMonitor (o instalador copia se faltar)
 config.exemplo.json           modelo do config.local.json (limites dos alertas, servidor de casa)
 TERCEIROS.md                  licenças dos programas e fontes incluídos
@@ -269,6 +278,7 @@ TERCEIROS.md                  licenças dos programas e fontes incluídos
 | Aviso "SENSORES DESLIGADOS" | Abra o LibreHardwareMonitor e ative *Options → Run On Windows Startup*. |
 | FPS diz "sem permissão: reinicie o Windows" | Reinicie: o grupo novo só vale depois de entrar de novo. |
 | FPS diz "nenhum jogo na tela" com o jogo aberto | O jogo precisa estar em foco. Se o executável estiver em `FPS_IGNORE`, tire de lá. |
+| Bateria com `--%` e "sem leitura" | O aparelho não informa a carga. O DualSense por Bluetooth só informa com o suporte a controle PlayStation do Steam ligado, ou pelo cabo. |
 | A tela do tablet apaga | Veja se o botão TELA ACESA está verde, ou instale como app (seção acima). |
 | Parar o painel | Gerenciador de Tarefas → `pythonw.exe` (ou `desinstalar.ps1`). |
 
