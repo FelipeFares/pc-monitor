@@ -244,6 +244,7 @@ class FpsReader(threading.Thread):
     # reiniciado. SILENCIO_TOTAL é só uma garantia.
     SILENCIO_MAX = 45
     SILENCIO_TOTAL = 1800
+    QUADRO_MAX_S = 4      # sem quadro novo por esse tempo, o jogo fechou ou parou: o FPS some
 
     def __init__(self, port=8090):
         super().__init__(daemon=True)
@@ -253,6 +254,7 @@ class FpsReader(threading.Thread):
         self.visto = {}       # pid -> t_ms do último quadro já entregue às sessões
         self.pid_atual, self.exe_atual = None, None   # jogo mostrado agora (para "fechar jogo")
         self.now_ms = 0.0
+        self.ultimo_quadro = time.time()   # no relógio do PC: o now_ms para junto com os quadros
         self.erro = None
         self.ultima_linha = time.time()
         self.proc, self.aberto_em, self.reiniciando = None, time.time(), False
@@ -274,21 +276,30 @@ class FpsReader(threading.Thread):
                               creationflags=subprocess.CREATE_NO_WINDOW).stdout
 
     @staticmethod
-    def _porta_no_ar(porta):
-        try:
-            socket.create_connection(("127.0.0.1", porta), timeout=1).close()
-            return True
-        except OSError:
-            return False
+    def _sessoes_lidas():
+        """Sessões com um PresentMon vivo lendo. Não dá para usar a porta: outro programa pode ocupá-la."""
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter \"Name='PresentMon.exe'\" | "
+                            "ForEach-Object { '>' + $_.CommandLine }"],
+                           capture_output=True, text=True, errors="replace", timeout=20,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        linhas = r.stdout.split("\n>") if r.returncode == 0 else []
+        if not linhas or any(not x.strip(">\r\n ") for x in linhas):
+            raise RuntimeError("não deu para ver quem lê as sessões de captura")
+        return set(re.findall(r"--session_name\s+(\S+)", r.stdout))
 
-    def limpar_orfas(self, listar=None, no_ar=None, parar=None):
+    def limpar_orfas(self, listar=None, lendo=None, parar=None):
         """Para as sessões de captura de painéis que já fecharam. Uma sessão sem ninguém lendo fica no
         Windows e pode fazer todas as outras perderem os eventos: o FPS some sem erro nenhum.
         Só para na segunda conferência seguida: outra cópia do painel pode estar abrindo."""
-        texto = (listar or (lambda: self._logman("query")))()
-        sem_dono = {n for n in re.findall(r"(?m)^(pcmonitor_\d+)\s", texto)
-                    if n != self.sessao and not (no_ar or self._porta_no_ar)(int(n.rsplit("_", 1)[1]))}
+        achadas = set(re.findall(r"(?m)^(pcmonitor_\d+)\s", (listar or (lambda: self._logman("query")))()))
+        if self.sessao not in achadas:
+            return                          # o logman às vezes devolve a lista incompleta
+        sem_dono = achadas - {self.sessao}
+        if sem_dono:                        # só procura os donos quando há o que conferir
+            sem_dono -= (lendo or self._sessoes_lidas)()
         for n in sem_dono & self.suspeitas:
+            print("captura órfã encerrada:", n)
             (parar or (lambda s: self._logman("stop", s)))(n)
         self.suspeitas = sem_dono
 
@@ -363,6 +374,7 @@ class FpsReader(threading.Thread):
                             self.names[pid] = cols[i_app]
                         dq.append((t, ft))
                         self.now_ms = max(self.now_ms, t)
+                        self.ultimo_quadro = time.time()
                         while dq and dq[0][0] < t - 10000:
                             dq.popleft()
                 p.wait()
@@ -383,6 +395,10 @@ class FpsReader(threading.Thread):
     def snapshot(self):
         with self.lock:
             now = self.now_ms
+            if time.time() - self.ultimo_quadro > self.QUADRO_MAX_S:
+                self.frames.clear()
+                self.names.clear()
+                self.visto.clear()
             # descarta processos sem quadros recentes
             for pid in [p for p, dq in self.frames.items() if not dq or dq[-1][0] < now - 3000]:
                 self.frames.pop(pid, None)
