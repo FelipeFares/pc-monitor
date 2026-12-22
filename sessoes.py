@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS sessoes (
   fps_med REAL, fps_low1 REAL, fps_min REAL,
   gpu_tmax REAL, gpu_tmed REAL, cpu_tmax REAL, cpu_tmed REAL,
   gpu_wmed REAL, cpu_wmed REAL,
-  wh REAL, lim_power_s REAL, lim_term_s REAL
+  wh REAL, lim_power_s REAL, lim_term_s REAL,
+  preco_kwh REAL, driver TEXT
 );
 CREATE TABLE IF NOT EXISTS pontos (
   sessao INTEGER NOT NULL, t REAL NOT NULL,
@@ -46,11 +47,15 @@ CREATE TABLE IF NOT EXISTS pontos (
 );
 CREATE TABLE IF NOT EXISTS jogos (
   app TEXT PRIMARY KEY COLLATE NOCASE,
-  ignorado INTEGER NOT NULL DEFAULT 0
+  ignorado INTEGER NOT NULL DEFAULT 0,
+  nome TEXT, nome_auto TEXT
 );
 CREATE INDEX IF NOT EXISTS pontos_sessao ON pontos(sessao, t);
 CREATE INDEX IF NOT EXISTS sessoes_inicio ON sessoes(inicio);
 """
+# colunas que vieram depois; bancos antigos ganham na primeira vez que abrem
+COLUNAS = [("sessoes", "preco_kwh", "REAL"), ("sessoes", "driver", "TEXT"),
+           ("jogos", "nome", "TEXT"), ("jogos", "nome_auto", "TEXT")]
 
 
 class Media:
@@ -76,6 +81,7 @@ class Corrida:
 
     def __init__(self, jogo, agora):
         self.jogo, self.inicio, self.ultimo = jogo, agora, agora
+        self.driver = None
         self.id = None
         self.quadros, self.ft_total = 0, 0.0
         self.hist = [0] * FT_FAIXAS
@@ -116,6 +122,8 @@ class Sessoes:
         os.makedirs(pasta, exist_ok=True)
         self.config = config
         self.nunca_jogo = {x.lower() for x in nunca_jogo}   # lista que vem com o painel
+        self.achar_nome = lambda app: None                  # nome pela loja (Steam, Epic)
+        self.nomes = {}                                     # app em minúsculas -> nome bonito
         self.marcados = {}                                  # app em minúsculas -> nome, marcados na tela
         self.lock = threading.Lock()
         self.db = sqlite3.connect(os.path.join(pasta, "sessoes.db"), check_same_thread=False)
@@ -123,19 +131,46 @@ class Sessoes:
         self.db.create_function("ignorado", 1, self.ignorado)
         with self.lock:
             self.db.executescript(ESQUEMA)
+            self._atualizar_esquema()
             # sessões que ficaram abertas (painel fechado no meio do jogo): fecha no último ponto
             self.db.execute("""UPDATE sessoes SET fim = COALESCE(
                 (SELECT MAX(t) FROM pontos WHERE pontos.sessao = sessoes.id), inicio) WHERE fim IS NULL""")
             self.db.commit()
-            self._ler_marcados()
+            self._ler_jogos()
         self.limpar()
         self.atual = self.cand = None
         self.ultimo_tick = None
         self.salvo_em = 0.0
 
-    # --------------------------------------------------------- "não é jogo"
-    def _ler_marcados(self):
-        self.marcados = {r["app"].lower(): r["app"] for r in self.db.execute("SELECT app FROM jogos WHERE ignorado = 1")}
+    def _preco(self):
+        return (self.config().get("energia") or {}).get("preco_kwh")
+
+    def _atualizar_esquema(self):
+        for tabela, coluna, tipo in COLUNAS:
+            if coluna not in [r["name"] for r in self.db.execute(f"PRAGMA table_info({tabela})")]:
+                self.db.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+                if coluna == "preco_kwh":   # sessões antigas ficam com o preço de hoje, e não mudam mais
+                    self.db.execute("UPDATE sessoes SET preco_kwh = ?", (self._preco(),))
+
+    # ------------------------------------------------- nomes e "não é jogo"
+    def _ler_jogos(self):
+        rows = self.db.execute("SELECT * FROM jogos").fetchall()
+        self.marcados = {r["app"].lower(): r["app"] for r in rows if r["ignorado"]}
+        self.nomes = {r["app"].lower(): r["nome"] or r["nome_auto"] for r in rows if r["nome"] or r["nome_auto"]}
+
+    def nome(self, app):
+        return self.nomes.get((app or "").lower(), app)
+
+    def _guardar_nome(self, coluna, app, nome):
+        self.db.execute(f"INSERT INTO jogos (app, {coluna}) VALUES (?, ?) "
+                        f"ON CONFLICT(app) DO UPDATE SET {coluna} = excluded.{coluna}", (app, nome))
+        self.db.commit()
+        self._ler_jogos()
+
+    def renomear(self, app, nome):
+        """Nome escolhido na tela; vazio volta ao nome achado sozinho."""
+        with self.lock:
+            self._guardar_nome("nome", app, (nome or "").strip()[:80] or None)
 
     def ignorado(self, app):
         app = (app or "").lower()
@@ -146,7 +181,7 @@ class Sessoes:
             self.db.execute("INSERT INTO jogos (app, ignorado) VALUES (?, ?) "
                             "ON CONFLICT(app) DO UPDATE SET ignorado = excluded.ignorado", (app, int(sim)))
             self.db.commit()
-            self._ler_marcados()
+            self._ler_jogos()
             if self.atual and self.ignorado(self.atual.jogo):
                 self._fechar(self.atual)
                 self.atual = None
@@ -198,6 +233,7 @@ class Sessoes:
     def _amostra(self, c, snap, novos, agora, dt):
         g, cpu, f = snap.get("gpu") or {}, snap.get("cpu") or {}, snap.get("fps") or {}
         c.ultimo = agora
+        c.driver = g.get("driver") or c.driver
         c.quadro(novos or [])
         c.gpu_t.add(g.get("temp")); c.cpu_t.add(cpu.get("temp"))
         c.gpu_w.add(g.get("power")); c.cpu_w.add(cpu.get("power"))
@@ -235,14 +271,22 @@ class Sessoes:
         self.db.executemany("INSERT INTO pontos VALUES (?,?,?,?,?,?,?,?)", [(c.id, *p) for p in c.pontos])
         c.pontos = []
         self._salvar(c)
+        try:
+            nome = self.achar_nome(c.jogo)
+        except Exception as e:
+            nome = None
+            print("nome do jogo:", e)
+        if nome:
+            self._guardar_nome("nome_auto", c.jogo, nome)
 
     def _salvar(self, c, fim=None):
         r = lambda v, d=1: round(v, d) if v is not None else None  # noqa: E731
         self.db.execute("""UPDATE sessoes SET fim=?, quadros=?, ft_total_ms=?, fps_med=?, fps_low1=?, fps_min=?,
-            gpu_tmax=?, gpu_tmed=?, cpu_tmax=?, cpu_tmed=?, gpu_wmed=?, cpu_wmed=?, wh=?, lim_power_s=?, lim_term_s=?
-            WHERE id=?""", (fim, c.quadros, c.ft_total, r(c.fps_med), r(c.fps_low1), r(c.fps_min),
+            gpu_tmax=?, gpu_tmed=?, cpu_tmax=?, cpu_tmed=?, gpu_wmed=?, cpu_wmed=?, wh=?, lim_power_s=?, lim_term_s=?,
+            preco_kwh=COALESCE(?, preco_kwh), driver=? WHERE id=?""", (fim, c.quadros, c.ft_total, r(c.fps_med), r(c.fps_low1), r(c.fps_min),
                             r(c.gpu_t.max), r(c.gpu_t.med), r(c.cpu_t.max), r(c.cpu_t.med),
-                            r(c.gpu_w.med), r(c.cpu_w.med), r(c.wh, 2), round(c.lim_power), round(c.lim_term), c.id))
+                            r(c.gpu_w.med), r(c.cpu_w.med), r(c.wh, 2), round(c.lim_power), round(c.lim_term),
+                            self._preco(), c.driver, c.id))
         self.db.commit()
         self.salvo_em = time.time()
 
@@ -257,8 +301,9 @@ class Sessoes:
             self.db.commit()
 
     # ------------------------------------------------------------------ leitura
-    def _custo(self, wh):
-        preco = (self.config().get("energia") or {}).get("preco_kwh")
+    def _custo(self, wh, preco):
+        """Cada sessão guarda o preço do kWh do dia: mudar o preço depois não reescreve o passado."""
+        preco = preco or self._preco()
         return round(wh / 1000 * preco, 2) if preco and wh is not None else None
 
     def _linha(self, row):
@@ -267,23 +312,42 @@ class Sessoes:
         d["aoVivo"] = bool(self.atual and self.atual.id == d["id"])
         fim = time.time() if d["aoVivo"] else (d["fim"] or d["inicio"])
         d["dur"] = round(fim - d["inicio"])
-        d["custo"] = self._custo(d.get("wh"))
+        d["custo"] = self._custo(d.get("wh"), d.pop("preco_kwh"))
+        d["nome"] = self.nome(d["jogo"])
         return d
 
-    def lista(self, limite=100):
+    _SOMA = """COUNT(*) n, SUM(COALESCE(fim, :agora) - inicio) seg, MAX(inicio) ultima, SUM(wh) wh,
+        SUM(wh / 1000 * COALESCE(preco_kwh, :preco)) custo"""
+    _MES = "strftime('%Y-%m', inicio, 'unixepoch', 'localtime')"
+
+    def _soma(self, r):
+        d = dict(r)
+        d["seg"] = round(d["seg"] or 0)
+        d["custo"] = round(d["custo"], 2) if d["custo"] is not None else None
+        if "jogo" in d:
+            d["nome"] = self.nome(d["jogo"])
+        return d
+
+    def lista(self, limite=200, mes=None):
+        """Histórico inteiro ou de um mês ("2026-12")."""
+        p = {"agora": time.time(), "preco": self._preco(), "mes": mes, "limite": limite}
+        de = f"FROM sessoes WHERE NOT ignorado(jogo) AND (:mes IS NULL OR {self._MES} = :mes)"
         with self.lock:
             if self.atual:
                 self._salvar(self.atual)
-            rows = self.db.execute("SELECT * FROM sessoes WHERE NOT ignorado(jogo) ORDER BY inicio DESC LIMIT ?", (limite,)).fetchall()
-            jogos = self.db.execute("""SELECT jogo, COUNT(*) n, SUM(COALESCE(fim, ?) - inicio) seg,
-                MAX(inicio) ultima, SUM(wh) wh FROM sessoes WHERE NOT ignorado(jogo) GROUP BY jogo ORDER BY seg DESC""", (time.time(),)).fetchall()
+            rows = self.db.execute(f"SELECT * {de} ORDER BY inicio DESC LIMIT :limite", p).fetchall()
+            jogos = self.db.execute(f"SELECT jogo, {self._SOMA} {de} GROUP BY jogo ORDER BY seg DESC", p).fetchall()
+            total = self.db.execute(f"SELECT {self._SOMA} {de}", p).fetchone()
+            meses = self.db.execute(f"""SELECT {self._MES} mes, {self._SOMA} FROM sessoes WHERE NOT ignorado(jogo)
+                GROUP BY mes ORDER BY mes DESC""", p).fetchall()
         return {
             "sessoes": [self._linha(r) for r in rows],
-            "jogos": [{**dict(j), "seg": round(j["seg"] or 0), "custo": self._custo(j["wh"])} for j in jogos],
+            "jogos": [self._soma(j) for j in jogos],
+            "mes": mes, "total": self._soma(total), "meses": [self._soma(m) for m in meses],
             "candidato": {"jogo": self.cand.jogo, "falta": round(max(0, INICIO_S - (time.time() - self.cand.inicio)))}
             if self.cand else None,
             "ignorados": sorted(self.marcados.values(), key=str.lower),
-            "precoKwh": (self.config().get("energia") or {}).get("preco_kwh"),
+            "precoKwh": self._preco(),
         }
 
     def detalhe(self, sid):
@@ -295,12 +359,15 @@ class Sessoes:
                 return None
             pts = self.db.execute("SELECT t, fps, low1, gpu_t, cpu_t, gpu_w, cpu_w FROM pontos WHERE sessao=? ORDER BY t",
                                   (sid,)).fetchall()
+            outras = self.db.execute("""SELECT * FROM sessoes WHERE jogo = ? COLLATE NOCASE AND id != ? AND fim IS NOT NULL
+                AND fps_med IS NOT NULL ORDER BY inicio DESC LIMIT 6""", (row["jogo"], sid)).fetchall()
         d = self._linha(row)
         d["pontos"] = [list(p) for p in pts]
+        d["outras"] = [self._linha(r) for r in outras]
         return d
 
     def atual_resumo(self):
         c = self.atual
         if not c:
             return None
-        return {"id": c.id, "jogo": c.jogo, "dur": round(time.time() - c.inicio)}
+        return {"id": c.id, "jogo": c.jogo, "nome": self.nome(c.jogo), "dur": round(time.time() - c.inicio)}

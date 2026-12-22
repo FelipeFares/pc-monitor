@@ -276,7 +276,7 @@ function render(s) {
   drawFps($("cFps"), hist.fps);
   $("fpsLow").textContent = fpsOn && low != null ? `1% ${fmt(low)}` : "";
   $("fpsSub").textContent = fpsOn
-    ? [pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === pm.app && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
+    ? [s.sessao && s.sessao.jogo === pm.app ? s.sessao.nome : pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === pm.app && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
     : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : pm.erro ? `leitor de FPS com erro: ${pm.erro}` : "nenhum jogo na tela";
   $("sensFonte").textContent = `${s.fonte === "lhm" ? "LibreHardwareMonitor" : s.fonte === "hwinfo" ? "HWiNFO" : "sem fonte"} · atual / mín / máx`;
   $("pkGpu").textContent = fmt(pico.gpu); $("pkCpu").textContent = fmt(pico.cpu);
@@ -290,10 +290,11 @@ function render(s) {
   $("netRx").textContent = fmt(s.net?.rx, s.net?.rx < 10 ? 1 : 0);
   $("netTx").textContent = `↑ ${fmt(s.net?.tx, 1)} Mb/s`;
   const dsk = [`<span>L</span> <em>${fmt(s.disk?.read, 1)}</em> <span>E</span> <em>${fmt(s.disk?.write, 1)}</em> <span>MB/s</span>`];
-  (hw.drives || []).slice(0, 2).forEach((d) => dsk.push(`<span>${d.name.slice(0, 14)}</span> <em>${d.temp}°</em>`));
+  (hw.drives || []).slice(0, 2).forEach((d) => dsk.push(`<span>${d.name.slice(0, 14)}</span> <em>${d.temp}°</em>${d.vida != null ? ` <span>vida</span> <em>${d.vida}%</em>` : ""}`));
   $("disco").innerHTML = dsk.join("<br>");
 
   baterias(s.baterias);
+  if (!$("ssds").hidden) renderSsds(hw.drives || []);
   ultimoStats = s;
   ctlRender(s);
   verOcioso(s);
@@ -476,28 +477,75 @@ $("btnSensores").onclick = () => { $("sensores").hidden = false; puxarSens(); se
 $("btnFechar").onclick = () => { $("sensores").hidden = true; clearInterval(sensTimer); };
 $("busca").oninput = renderSens;
 
+/* ---------------------------------------------------------- saúde dos SSDs */
+function renderSsds(lista) {
+  const n = (k, v, un, cl = "") => (v == null ? "" : `<div><span class="k">${k}</span><span class="v ${cl}">${v}${un ? `<small>${un}</small>` : ""}</span></div>`);
+  const num = (v) => (v == null ? null : v.toLocaleString("pt-BR"));
+  $("ssdLista").innerHTML = lista.map((d) => {
+    const usado = d.totalGB ? 100 - (d.livreGB / d.totalGB) * 100 : null;
+    return `<section class="ssd"><h3>${esc(d.name)}</h3>
+      ${d.vida == null ? "" : `<span class="bar"><i style="width:${d.vida}%;background:${d.vida <= 10 ? "var(--alert)" : d.vida <= 30 ? "var(--accent)" : "var(--mint)"}"></i></span>`}
+      <div class="ses-num">
+        ${n("VIDA RESTANTE", num(d.vida), "%", d.vida <= 10 ? "quente" : d.vida <= 30 ? "morno" : "")}
+        ${n("TEMPERATURA", num(d.temp), "°C", d.temp >= 75 ? "quente" : d.temp >= 65 ? "morno" : "")}
+        ${n("ESPAÇO LIVRE", num(d.livreGB), `GB de ${num(d.totalGB)}`, usado >= 95 ? "quente" : usado >= 85 ? "morno" : "")}
+        ${n("GRAVADOS", num(d.gravadoTB), "TB")}${n("LIDOS", num(d.lidoTB), "TB")}
+        ${n("TEMPO LIGADO", d.horas == null ? null : num(Math.round(d.horas / 24)), "dias")}
+        ${n("RESERVA", num(d.reserva), d.reservaMin != null ? `% · mín. ${d.reservaMin}%` : "%", d.reserva < d.reservaMin ? "quente" : "")}
+      </div>${d.vida == null ? `<p class="vazio">Só a temperatura: a saúde vem do LibreHardwareMonitor.</p>` : ""}</section>`;
+  }).join("") || `<p class="vazio">Nenhum SSD informado. Abra o LibreHardwareMonitor.</p>`;
+}
+$("tDisco").onclick = () => { renderSsds(((ultimoStats || {}).hw || {}).drives || []); $("ssds").hidden = false; };
+$("tDisco").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("tDisco").click(); } };
+$("btnFecharSsds").onclick = () => ($("ssds").hidden = true);
+
 /* ---------------------------------------------------------- sessões de jogo */
-let sesSel = null, sesTimer = null, sesDados = null;
+let sesMes = "", sesSel = null, sesTimer = null, sesDados = null;
 const dataCurta = (t) => new Date(t * 1000).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const horas = (s) => (s >= 3600 ? `${(s / 3600).toFixed(1).replace(".", ",")} h` : `${Math.max(1, Math.round(s / 60))} min`);
 const reais = (v) => (v == null ? null : v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 
+const nomeMes = (m, longo) => { const [a, n] = m.split("-"); return `${MESES[n - 1].toUpperCase()} ${longo ? a : a.slice(2)}`; };
+const resumoSoma = (t) => `<div class="soma">${horas(t.seg)}<span>${t.n} ${t.n === 1 ? "sessão" : "sessões"} · ${((t.wh || 0) / 1000).toFixed(2).replace(".", ",")} kWh${t.custo != null ? " · " + reais(t.custo) : ""}</span></div>`;
+
+/* outras sessões do mesmo jogo, com a diferença de FPS desta para cada uma */
+function comparar(d) {
+  if (!d.outras.length) return "";
+  const difs = (a, b) => {
+    if (a == null || !b) return "";
+    const p = Math.round((a / b - 1) * 100);
+    return `<small class="${p > 0 ? "mais" : p < 0 ? "menos" : ""}">${p > 0 ? "+" : ""}${p}%</small>`;
+  };
+  const linha = (x, esta) => `<tr ${esta ? 'class="esta"' : `data-id="${x.id}"`}><td>${esta ? "ESTA" : dataCurta(x.inicio)}</td><td>${dur(x.dur)}</td>
+    <td>${fmt(x.fps_med)}${esta ? "" : difs(d.fps_med, x.fps_med)}</td><td>${fmt(x.fps_low1)}${esta ? "" : difs(d.fps_low1, x.fps_low1)}</td>
+    <td>${fmt(x.gpu_tmax)}°</td><td>${fmt(x.gpu_wmed)} W</td><td>${esc(x.driver || "--")}</td></tr>`;
+  return `<div class="ses-comp"><h4>COMPARAR COM AS OUTRAS SESSÕES · 比較</h4><table>
+    <thead><tr><th>QUANDO</th><th>DURAÇÃO</th><th>FPS</th><th>1% LOW</th><th>GPU MÁX</th><th>GPU MÉD</th><th>DRIVER</th></tr></thead>
+    <tbody>${linha(d, true)}${d.outras.map((x) => linha(x)).join("")}</tbody></table>
+    <p>+% quer dizer que esta sessão foi mais rápida que aquela.</p></div>`;
+}
+
 async function puxarSessoes() {
   try {
-    sesDados = await (await fetch("/api/sessoes", { cache: "no-store" })).json();
+    const pedido = sesMes, r = await (await fetch("/api/sessoes" + (pedido ? `?mes=${pedido}` : ""), { cache: "no-store" })).json();
+    if (pedido !== sesMes) return;     // trocou de mês enquanto carregava
+    sesDados = r;
   } catch (e) { return; }
   const L = sesDados;
   $("sesInfo").textContent = L.candidato
     ? `detectando ${L.candidato.jogo}… começa em ${L.candidato.falta} s`
     : L.precoKwh ? `energia a R$ ${L.precoKwh.toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}/kWh` : "";
+  $("sesMeses").hidden = !L.meses.length;
+  $("sesMeses").innerHTML = [["", "TUDO"], ...L.meses.map((m) => [m.mes, nomeMes(m.mes)])]
+    .map(([m, t]) => `<button type="button" class="mini" data-mes="${m}" aria-pressed="${m === sesMes}">${t}</button>`).join("");
   $("sesJogos").innerHTML = L.jogos.length
-    ? `<h3>POR JOGO · 合計</h3>` + L.jogos.map((j) => `<div>${esc(j.jogo)}<span>${horas(j.seg)} · ${j.n}×${j.custo != null ? " · " + reais(j.custo) : ""}</span></div>`).join("")
+    ? `<h3>${sesMes ? nomeMes(sesMes, true) : "TUDO"} · 合計</h3>` + resumoSoma(L.total) + L.jogos.map((j) => `<div>${esc(j.nome)}<span>${horas(j.seg)} · ${j.n}×${j.custo != null ? " · " + reais(j.custo) : ""}</span></div>`).join("")
     : "";
   if (L.ignorados.length) $("sesJogos").innerHTML += `<h3>NÃO SÃO JOGOS</h3>` + L.ignorados.map((a) =>
     `<div class="ign">${esc(a)}<button type="button" class="mini" data-ejogo="${esc(a)}">é jogo</button></div>`).join("");
   $("sesJogos").hidden = !L.jogos.length && !L.ignorados.length;
   $("sesLista").innerHTML = L.sessoes.map((x) => `<li data-id="${x.id}" aria-current="${x.id === sesSel}">
-      <b>${esc(x.jogo)}</b><em>${fmt(x.fps_med)} fps</em>
+      <b>${esc(x.nome)}</b><em>${fmt(x.fps_med)} fps</em>
       <span>${x.aoVivo ? `<span class="vivo">● AO VIVO</span>` : dataCurta(x.inicio)} · ${dur(x.dur)}</span><em>${x.gpu_tmax != null ? fmt(x.gpu_tmax) + "°" : ""}</em></li>`).join("");
   if (sesSel == null && L.sessoes.length) sesSel = L.sessoes[0].id;
   if (sesSel != null && !L.sessoes.some((x) => x.id === sesSel)) sesSel = L.sessoes.length ? L.sessoes[0].id : null;
@@ -516,7 +564,7 @@ async function abrirSessao(id, silencioso) {
   const lim = [d.lim_power_s && `energia ${dur(d.lim_power_s)}`, d.lim_term_s && `temperatura ${dur(d.lim_term_s)}`].filter(Boolean).join(" · ");
   const rolagem = $("sesDet").scrollTop;
   $("sesDet").innerHTML = `
-    <h3>${esc(d.jogo)}<button type="button" class="mini ses-acao" data-naojogo="${esc(d.jogo)}">não é jogo</button><small>${d.aoVivo ? "● ao vivo · " : ""}${dataCurta(d.inicio)} · ${dur(d.dur)}</small></h3>
+    <h3>${esc(d.nome)}<button type="button" class="mini ses-acao" data-renomear="${esc(d.jogo)}" data-nome="${esc(d.nome)}">renomear</button><button type="button" class="mini ses-acao" data-naojogo="${esc(d.jogo)}">não é jogo</button><small>${d.aoVivo ? "● ao vivo · " : ""}${dataCurta(d.inicio)} · ${dur(d.dur)}</small></h3>
     <div class="ses-num">
       ${n("FPS MÉDIO", fmt(d.fps_med))}${n("1% LOW", fmt(d.fps_low1))}${n("MÍNIMO", fmt(d.fps_min), "média 5 s")}
       ${n("GPU MÁX / MÉD", `${fmt(d.gpu_tmax)}°`, `${fmt(d.gpu_tmed)}°`, quente(d.gpu_tmax, LIM.gpu))}
@@ -526,7 +574,8 @@ async function abrirSessao(id, silencioso) {
       ${n("LIMITADA", lim ? dur((d.lim_power_s || 0) + (d.lim_term_s || 0)) : "não", lim, lim ? "morno" : "")}
     </div>
     <canvas class="ses-graf" id="cSes"></canvas>
-    <div class="ses-leg"><span><i style="background:#5ee39b"></i>FPS</span><span><i style="background:#f08724"></i>GPU °C</span><span><i style="background:#4c96ff"></i>CPU °C</span><span>${d.pontos.length ? "" : "gráfico apagado (mais de 90 dias)"}</span></div>`;
+    <div class="ses-leg"><span><i style="background:#5ee39b"></i>FPS</span><span><i style="background:#f08724"></i>GPU °C</span><span><i style="background:#4c96ff"></i>CPU °C</span><span>${d.pontos.length ? "" : "gráfico apagado (mais de 90 dias)"}</span></div>
+    ${comparar(d)}`;
   $("sesDet").scrollTop = rolagem;
   desenharSessao($("cSes"), d.pontos);
   if (!silencioso) $("sesDet").scrollTop = 0;
@@ -594,6 +643,14 @@ $("sesLista").addEventListener("click", (e) => { const li = e.target.closest("li
 
 /* "não é jogo": o programa some do histórico e não conta mais; dá para voltar atrás na lista ao lado */
 $("telaSessoes").addEventListener("click", async (e) => {
+  const mes = e.target.closest("[data-mes]"), outra = e.target.closest(".ses-comp [data-id]"), ren = e.target.closest("[data-renomear]");
+  if (mes) { sesMes = mes.dataset.mes; sesSel = null; return puxarSessoes(); }
+  if (outra) return abrirSessao(+outra.dataset.id);
+  if (ren) {
+    const nome = await perguntar("NOME DO JOGO", `Programa: <b>${esc(ren.dataset.renomear)}</b><br>Deixe vazio para voltar ao nome automático.`, { valor: ren.dataset.nome });
+    if (nome != null) { await controle("renomear", { app: ren.dataset.renomear, nome }); puxarSessoes(); }
+    return;
+  }
   const nao = e.target.closest("[data-naojogo]"), sim = e.target.closest("[data-ejogo]");
   if (nao && await confirmar(`<b>${esc(nao.dataset.naojogo)}</b> não é um jogo?<br>As sessões dele somem do histórico e ele não conta mais.<br>Dá para desfazer na lista "Não são jogos".`, "NÃO É JOGO")) {
     await controle("nao_e_jogo", nao.dataset.naojogo); puxarSessoes();
@@ -718,7 +775,7 @@ async function ultimaSessao() {
   const n = (k, v, un, c = "") => `<div><span class="k">${k}</span><b class="${c}">${v}${un ? `<small>${un}</small>` : ""}</b></div>`;
   el.innerHTML = `
     <div class="oc-tit"><span class="jp">前回</span>Última sessão</div>
-    <div class="oc-jogo">${esc(x.jogo)}</div>
+    <div class="oc-jogo">${esc(x.nome)}</div>
     <div class="oc-linha">${quando(x.inicio)} · ${dur(x.dur)}</div>
     <div class="oc-num">
       ${n("FPS MÉDIO", fmt(x.fps_med))}${n("1% LOW", fmt(x.fps_low1))}${n("GPU MÁX", fmt(x.gpu_tmax), "°", cl(x.gpu_tmax, LIM.gpu))}
@@ -743,13 +800,51 @@ function avisar(texto, erro) {
   clearTimeout(avisoTimer); avisoTimer = setTimeout(() => (el.hidden = true), erro ? 4500 : 2500);
 }
 
+/* campo de texto na tela inteira; devolve o texto, ou null se cancelar */
+let responderTexto = null;
+function perguntar(titulo, html, { valor = "", pin = false } = {}) {
+  if (responderTexto) responderTexto(null);
+  const c = $("pergCampo");
+  $("pergTitulo").textContent = titulo; $("pergTexto").innerHTML = html;
+  c.type = pin ? "password" : "text"; c.inputMode = pin ? "numeric" : "text"; c.maxLength = pin ? 8 : 80; c.value = valor;
+  $("pergunta").hidden = false; c.focus(); c.select();
+  return new Promise((ok) => (responderTexto = ok));
+}
+function respostaTexto(v) { $("pergunta").hidden = true; const r = responderTexto; responderTexto = null; if (r) r(v); }
+$("pergunta").onsubmit = (e) => { e.preventDefault(); respostaTexto($("pergCampo").value); };
+$("pergNao").onclick = () => respostaTexto(null);
+
+/* PIN: criado no próprio PC; os outros aparelhos digitam uma vez e guardam */
+function pinRender(p) {
+  $("ctlPin").hidden = !p.local;
+  $("btnPin").textContent = p.existe ? "TROCAR PIN" : "CRIAR PIN";
+  $("btnPinTirar").hidden = !p.existe;
+  $("ctlInfo").textContent = !ctl.ligado ? "desligados" : p.existe ? "protegidos por PIN" : "sem PIN: qualquer aparelho da rede pode usar" + (p.local ? "" : " (crie o PIN no PC)");
+}
+$("btnPin").onclick = async () => {
+  const p = await perguntar("PIN DOS CONTROLES", "De 4 a 8 números.<br>Os outros aparelhos pedem o PIN uma vez; este PC não pede.", { pin: true });
+  if (p != null) controle("criar_pin", p);
+};
+$("btnPinTirar").onclick = async () => {
+  if (await confirmar("Remover o PIN?<br>Qualquer aparelho da sua rede vai poder usar os controles.", "REMOVER")) controle("remover_pin");
+};
+
 async function controle(acao, valor) {
   try {
     const r = await fetch("/api/controle", {
-      method: "POST", headers: { "Content-Type": "application/json", "X-PC-Monitor": "1" },
+      method: "POST", headers: { "Content-Type": "application/json", "X-PC-Monitor": "1", "X-PC-Monitor-Pin": localStorage.getItem("pin") || "" },
       body: JSON.stringify({ acao, valor }),
     });
     const d = await r.json().catch(() => ({ ok: false, msg: `erro ${r.status}` }));
+    if (d.pin) {
+      const tinha = localStorage.getItem("pin");
+      localStorage.removeItem("pin");
+      if (responderTexto) return;        // já está perguntando (ex.: vários toques seguidos)
+      const p = await perguntar("PIN DOS CONTROLES", tinha ? "PIN errado. Tente de novo." : "Digite o PIN criado no PC.<br>Este aparelho guarda para as próximas vezes.", { pin: true });
+      if (!p) return;
+      localStorage.setItem("pin", p.replace(/[^0-9]/g, ""));
+      return controle(acao, valor);
+    }
     if (!d.ok) avisar(d.msg || "não deu certo", true);
     else if (d.msg && d.msg !== "ok") avisar(d.msg);
     setTimeout(tickJa, 350);
@@ -841,7 +936,7 @@ function ctlRender(s) {
   $("fecharNome").textContent = j ? j.app : "nenhum jogo na tela";
   $("btnFecharJogo").dataset.pid = j ? j.pid : "";
   $("btnFecharJogo").dataset.app = j ? j.app : "";
-  $("ctlInfo").textContent = ctl.ligado ? "" : "desligados";
+  pinRender(s.pin || { existe: false, local: false });
 }
 
 // um só ouvinte para todos os botões com data-acao (tela Controles e modo ocioso)

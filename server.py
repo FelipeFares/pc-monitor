@@ -27,6 +27,8 @@ from http.server import SimpleHTTPRequestHandler
 
 import controles
 import https_local
+import nomes
+from pin import Bloqueado, Pin, PinErrado
 from ventoinhas import Ventoinhas
 from sessoes import Sessoes
 
@@ -135,7 +137,7 @@ def uptime_s():
 # ------------------------------------------------------------------------- GPU
 GPU_FIELDS = ["name", "temperature.gpu", "utilization.gpu", "utilization.memory", "clocks.gr", "clocks.mem",
               "clocks.max.gr", "power.draw", "power.limit", "fan.speed", "memory.used", "memory.total",
-              "pstate", "utilization.encoder", "clocks_throttle_reasons.active"]
+              "pstate", "utilization.encoder", "clocks_throttle_reasons.active", "driver_version"]
 
 
 class GpuReader(threading.Thread):
@@ -204,7 +206,7 @@ class GpuReader(threading.Thread):
             "clock": num("clocks.gr"), "clockMax": num("clocks.max.gr"), "memClock": num("clocks.mem"),
             "power": num("power.draw"), "powerLimit": num("power.limit"), "fan": num("fan.speed"),
             "vramUsed": (num("memory.used") or 0) / 1024, "vramTotal": (num("memory.total") or 0) / 1024,
-            "pstate": d.get("pstate"), "encoder": num("utilization.encoder"), "limits": limits,
+            "driver": d.get("driver_version"), "pstate": d.get("pstate"), "encoder": num("utilization.encoder"), "limits": limits,
         }
 
 
@@ -496,6 +498,19 @@ def pick(readings, *, type_=None, label=None, sensor=None, unit=None):
     return None
 
 
+def saude_ssd(rd, hwid):
+    """Vida, gravações e espaço que o próprio SSD informa (só pelo LibreHardwareMonitor)."""
+    v = {r["label"]: r["value"] for r in rd if hwid and r.get("hwid") == hwid and r["type"] != "temp"}
+
+    def num(label, div=1, casas=None):
+        return round(v[label] / div, casas) if label in v else None
+    return {
+        "vida": num("Life"), "gravadoTB": num("Data Written", 1000, 1), "lidoTB": num("Data Read", 1000, 1),
+        "horas": num("Power On Hours"), "livreGB": num("Free Space"), "totalGB": num("Total Space"),
+        "reserva": num("Available Spare"), "reservaMin": num("Available Spare Threshold"),
+    }
+
+
 def summarize_hwinfo(hw):
     rd = hw["readings"]
     out = {}
@@ -539,7 +554,7 @@ def summarize_hwinfo(hw):
             name = re.sub(r"^S\.M\.A\.R\.T\.:\s*", "", r["sensor"])
             name = re.sub(r"\s*\(.*\)$", "", name)
             name = re.sub(r"\s+", " ", re.sub(r"\b(NVMe|SSD|Solid State Drive)\b", " ", name)).strip()
-            drives.append({"name": name, "temp": round(r["value"])})
+            drives.append({"name": name, "temp": round(r["value"]), **saude_ssd(rd, r.get("hwid"))})
     out["drives"] = drives[:4]
 
     fps = pick(rd, unit="FPS", label=r"Framerate|FPS") or pick(rd, unit="FPS")
@@ -586,6 +601,7 @@ CONFIG_PADRAO = {
         "cpu_temp": 90,           # °C
         "bateria": 15,            # % ou menos
         "gpu_termico_s": 10,      # segundos seguidos limitada por temperatura
+        "ssd_vida": 10,           # % de vida restante de um SSD, ou menos
         "g5_disco": 90,           # % de uso de um disco do servidor
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
@@ -698,6 +714,13 @@ class Alertas:
             p = d.get("percent")
             if p is not None and p <= lim["bateria"] and not d.get("charging") and d.get("connected") is not False:
                 novos[f"bat:{d.get('name')}"] = ("aviso", f"Bateria {p}%", d.get("name") or "dispositivo")
+
+        for d in ((snap.get("hw") or {}).get("drives") or []):
+            vida, res, minimo = d.get("vida"), d.get("reserva"), d.get("reservaMin")
+            if res is not None and minimo is not None and res < minimo:
+                novos[f"ssd:{d['name']}"] = ("critico", "SSD no fim: faça backup", f"{d['name']} · reserva em {res}%")
+            elif vida is not None and vida <= lim["ssd_vida"]:
+                novos[f"ssd:{d['name']}"] = ("aviso", f"SSD com {vida}% de vida", d["name"])
 
         if g5:
             if not g5["online"]:
@@ -890,6 +913,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    pin = None
+
+    def eh_local(self):
+        """Pedido feito no próprio PC. O Host também conta: um proxy no PC repassa pedidos de fora."""
+        host = (self.headers.get("Host") or "").lower()
+        return (self.client_address[0] in ("127.0.0.1", "::1")
+                and re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\])(:\d+)?", host) is not None)
+
     def _host_errado(self):
         if host_permitido(self.headers.get("Host")):
             return False
@@ -907,6 +938,7 @@ class Handler(SimpleHTTPRequestHandler):
             with state_lock:
                 snap = {k: v for k, v in state.items() if k != "_raw"}
             snap["idade"] = round(time.time() - snap["ts"], 1) if snap.get("ts") else None
+            snap["pin"] = {"existe": bool(self.pin and self.pin.existe), "local": self.eh_local()}
             return self._json(snap)
         m = re.match(r"/api/jellyfin/imagem/([0-9a-f]{32})$", self.path)
         if m:
@@ -928,7 +960,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if d is None:
                     return self.send_error(404)
                 return self._json(d)
-            return self._json(self.sessoes.lista())
+            mes = re.search(r"[?&]mes=(\d{4}-\d\d)(?:&|$)", self.path)
+            return self._json(self.sessoes.lista(mes=mes and mes.group(1)))
         if self.path.startswith("/api/sensors"):
             with state_lock:
                 raw = list(state.get("_raw", []))
@@ -950,21 +983,41 @@ class Handler(SimpleHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             pedido = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
             acao = pedido.get("acao")
+            if acao in ("criar_pin", "remover_pin"):
+                if not self.eh_local():
+                    return self._json({"ok": False, "msg": "o PIN só muda no próprio PC, em http://127.0.0.1"}, 403)
+                if acao == "criar_pin":
+                    self.pin.criar(pedido.get("valor"))
+                else:
+                    self.pin.remover()
+                return self._json({"ok": True, "msg": "PIN criado" if acao == "criar_pin" else "PIN removido"})
+            if self.pin and not self.eh_local():
+                self.pin.conferir(self.client_address[0], self.headers.get("X-PC-Monitor-Pin"))
             if acao in self.ACOES_HISTORICO:     # só mexem no histórico do painel, não no PC
                 return self._json({"ok": True, "msg": self._historico(acao, pedido.get("valor"))})
             if not config()["controles"].get("ligado"):
                 return self._json({"ok": False, "msg": "controles desligados no config.local.json"}, 403)
             msg = self._acao(acao, pedido.get("valor"))
             return self._json({"ok": True, "msg": msg})
+        except PinErrado as e:
+            return self._json({"ok": False, "pin": True, "msg": str(e)}, 401)
+        except Bloqueado as e:
+            return self._json({"ok": False, "msg": str(e)}, 429)
         except Exception as e:
             return self._json({"ok": False, "msg": str(e)}, 400)
 
-    ACOES_HISTORICO = ("nao_e_jogo", "e_jogo")
+    ACOES_HISTORICO = ("nao_e_jogo", "e_jogo", "renomear")
 
     def _historico(self, acao, valor):
+        nome = None
+        if acao == "renomear":
+            valor, nome = valor.get("app"), str(valor.get("nome") or "")
         app = str(valor or "").strip()
         if not app:
             raise ValueError("faltou o programa")
+        if acao == "renomear":
+            self.sessoes.renomear(app, nome)
+            return "nome: " + self.sessoes.nome(app)
         self.sessoes.ignorar(app, acao == "nao_e_jogo")
         return f"{app}: " + ("não conta mais como jogo" if acao == "nao_e_jogo" else "voltou a contar como jogo")
 
@@ -1022,6 +1075,8 @@ def main():
     g5.start()
     Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config, {sem_exe(x) for x in FPS_IGNORE})
     fps.ignorado = sessoes.ignorado
+    sessoes.achar_nome = lambda app: nomes.do_caminho(nomes.caminho_do_processo(fps.pid_atual))
+    Handler.pin = Pin(os.path.join(ROOT, "dados"))
     Handler.win = win = controles.MidiaWindows()
     win.start()
     Handler.jf = jf = controles.Jellyfin(config)

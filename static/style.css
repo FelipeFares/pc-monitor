@@ -296,6 +296,30 @@ h1 span{color:var(--accent)}
 .ses-jogos .ign{color:var(--muted)}
 .ses-jogos .ign .mini{padding:.15rem .5rem}
 body[data-parado] .telas{opacity:.4;filter:grayscale(1)}
+.ses-meses{display:flex;gap:.3rem;overflow-x:auto;flex:none}
+.ses-meses[hidden]{display:none}
+.ses-meses .mini{flex:none;padding:.35rem .6rem}
+.ses-meses .mini[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+.ses-jogos .soma{font-size:1.15rem;background:var(--surface-2)}
+.ses-comp{overflow-x:auto;flex:none}
+.ses-comp h4{font-family:var(--label);font-weight:700;font-size:.75rem;letter-spacing:.08em;color:var(--accent);padding:.3rem 0}
+.ses-comp table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:.8rem;color:var(--ink)}
+.ses-comp th{font-family:var(--label);font-size:.7rem;color:var(--muted);text-align:left;padding:.2rem .4rem}
+.ses-comp td{padding:.4rem;border-top:1px solid rgba(240,135,36,.12);white-space:nowrap}
+.ses-comp tr[data-id]{cursor:pointer}
+.ses-comp .esta td{color:var(--mint);background:var(--surface-2)}
+.ses-comp td small{margin-left:.35rem;color:var(--muted)}
+.ses-comp td .mais{color:var(--mint)}
+.ses-comp td .menos{color:var(--accent)}
+.ses-comp p{font-family:var(--mono);font-size:.7rem;color:var(--muted);padding:.3rem 0}
+.tocavel{cursor:pointer}
+.ctl-pin{margin-left:auto;display:flex;gap:.5rem}
+.ctl-pin[hidden],.ctl-pin [hidden]{display:none}
+.pergunta .confirma-caixa{border-color:var(--accent);min-width:min(92vw,420px)}
+.pergunta input{font-size:1.3rem;text-align:center}
+.ssd-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--gap);overflow:auto;align-content:start}
+.ssd{border:1px solid var(--border-soft);background:var(--surface);padding:.8rem 1rem;display:flex;flex-direction:column;gap:.6rem}
+.ssd h3{font-family:var(--display);font-weight:400;font-size:1.8rem;letter-spacing:.04em}
 .ses-num{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:2px}
 .ses-num div{background:var(--surface-2);padding:.35rem .55rem;display:flex;flex-direction:column}
 .ses-num .k{font-family:var(--label);font-weight:700;font-size:.72rem;letter-spacing:.06em;color:var(--accent)}

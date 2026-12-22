@@ -67,6 +67,7 @@ ou **IP fixo** e reserve o IP atual do PC.
   que cobre a tela por trás do painel, porque o Chrome só respeita vídeos que ocupam mais de 20% da tela.
   Se ficar laranja piscando, toque em qualquer lugar da página.
 - **SENSORES**: lista todas as leituras do LibreHardwareMonitor, com busca.
+- **DISCO**: toque no quadro para ver a saúde dos SSDs (vida restante, TB gravados, tempo ligado, espaço livre).
 - **PICO SESSÃO → zerar**: zera as temperaturas máximas registradas.
 
 ### HTTPS e o certificado no tablet (uma vez só)
@@ -120,6 +121,7 @@ O alarme dispara com:
 | CPU quente | 90 °C ou mais (some abaixo de 87 °C) |
 | GPU limitada por temperatura | 10 segundos seguidos |
 | Bateria de mouse, teclado, controle ou fone (com o BatteryHub) | 15% ou menos, fora do carregador |
+| SSD perto do fim | vida em 10% ou menos, ou reserva abaixo do mínimo do fabricante |
 | Servidor de casa (opcional, veja abaixo) | sem resposta por 45 s, container parado, serviço fora do ar ou disco com 90% ou mais |
 
 O navegador só libera som depois do primeiro toque na página. Até lá, o alarme só pisca e avisa
@@ -131,7 +133,7 @@ Para mudar os limites, copie `config.exemplo.json` para `config.local.json`, na 
 e edite. O painel lê as mudanças sozinho, sem reiniciar. O `config.local.json` é seu: ele não vai para o
 GitHub e pode guardar endereços da sua rede e chaves de API.
 
-- **`alertas`**: os limites da tabela acima (`gpu_temp`, `cpu_temp`, `bateria`, `gpu_termico_s`, `g5_disco`)
+- **`alertas`**: os limites da tabela acima (`gpu_temp`, `cpu_temp`, `bateria`, `gpu_termico_s`, `ssd_vida`, `g5_disco`)
   e a `folga` em °C para o alerta de temperatura sumir.
 - **`g5`**: `url` de um `status.json` de um servidor de casa, no formato do portal G5
   (`containers.parados`, `servicos`, `discos.*.uso_pct`). Sem URL, esses alertas não existem.
@@ -188,8 +190,14 @@ A terceira tela deixa o tablet mexer no PC:
 O cartão de mídia também aparece no modo ocioso quando algo está tocando.
 
 **Os controles vêm desligados.** Para ligar, coloque `"controles": {"ligado": true}` no `config.local.json`.
-Qualquer aparelho que abra o painel na sua rede passa a poder usar esses botões, então só ligue numa rede
-de confiança. O servidor recusa pedidos de controle que não venham da própria página do painel, e só responde quando ela é
+Sem PIN, qualquer aparelho que abra o painel na sua rede pode usar esses botões.
+
+**PIN (recomendado):** no próprio PC, abra `http://127.0.0.1:8090` → **CONTROLES** → **CRIAR PIN** (4 a 8 números).
+Os outros aparelhos pedem o PIN no primeiro toque e guardam. Cinco erros seguidos bloqueiam aquele aparelho por
+1 minuto. O PIN só pode ser trocado ou removido no PC. Se esquecer, crie outro lá. Com o https ligado, ele viaja
+criptografado; em http simples, não.
+
+O servidor recusa pedidos de controle que não venham da própria página do painel, e só responde quando ela é
 aberta pelo IP ou pelo nome do PC. Se você usa outro nome (DNS próprio, VPN), acrescente-o:
 `"enderecos": ["pc.minharede.net"]` no `config.local.json`.
 
@@ -210,10 +218,17 @@ temperatura máxima e média da GPU e da CPU, consumo médio, quanto tempo a GPU
 temperatura, energia gasta e um gráfico da sessão inteira (FPS, GPU e CPU). No alto ficam as horas por jogo.
 Durante o jogo, o quadro de FPS mostra há quanto tempo a sessão está rolando.
 
+- **Mês:** toque em um mês (ex.: DEZ 26) para ver só as sessões, as horas, os kWh e o custo dele.
+- **Nome:** jogos do Steam e da Epic ganham o nome da loja sozinhos quando uma sessão começa. O botão **renomear**
+  muda o nome de qualquer um.
+- **Comparar:** embaixo do gráfico ficam as outras sessões do mesmo jogo, com a diferença de FPS e a versão do
+  driver da NVIDIA, para ver se uma mudança melhorou ou piorou.
+
 **Custo de energia:** com `energia.preco_kwh` no `config.local.json` (o preço do kWh da sua conta, com
 impostos), o painel mostra o custo estimado de cada sessão. A conta usa o consumo medido da GPU e da CPU,
 mais uma estimativa do resto do PC (`resto_w`, padrão 60 W), dividido pela eficiência da fonte
 (`eficiencia_fonte`, padrão 0,9). É uma aproximação, não a leitura da tomada.
+Cada sessão guarda o preço do dia: mudar o preço depois não altera o custo das antigas.
 
 O histórico fica em `dados/sessoes.db` (SQLite), só no seu PC. Os resumos ficam para sempre; os pontos do
 gráfico são apagados depois de 90 dias.
@@ -256,6 +271,8 @@ server.py                     servidor (porta 8090): coleta os dados e entrega a
 https_local.py                https com certificado próprio do PC (cria a CA e o certificado em dados/https)
 sessoes.py                    detecta as sessões de jogo e guarda o histórico
 controles.py                  controles do PC, mídia do Windows e Jellyfin
+pin.py                        PIN dos controles
+nomes.py                      nome do jogo pelo Steam ou pela Epic
 ventoinhas.py                 curva das ventoinhas do gabinete (Padrão/Máximo)
 ferramentas/midia.ps1         ajudante: lê e controla a mídia e o volume do Windows
 dados/                        histórico das sessões (criado na primeira vez; não vai para o GitHub)
