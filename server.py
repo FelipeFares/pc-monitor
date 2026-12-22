@@ -256,6 +256,7 @@ class FpsReader(threading.Thread):
         self.erro = None
         self.ultima_linha = time.time()
         self.proc, self.aberto_em, self.reiniciando = None, time.time(), False
+        self.suspeitas = set()              # sessões de captura sem dono na última conferência
         self.ignorado = lambda app: False   # programas marcados como "não é jogo"
         # nome de sessão próprio por porta: duas cópias do painel não derrubam uma à outra
         self.sessao = f"pcmonitor_{port}"
@@ -267,6 +268,30 @@ class FpsReader(threading.Thread):
         except (OSError, subprocess.SubprocessError):
             return True   # não deu para saber: não reinicia à toa
 
+    @staticmethod
+    def _logman(*args):
+        return subprocess.run(["logman", *args, "-ets"], capture_output=True, text=True, errors="replace", timeout=10,
+                              creationflags=subprocess.CREATE_NO_WINDOW).stdout
+
+    @staticmethod
+    def _porta_no_ar(porta):
+        try:
+            socket.create_connection(("127.0.0.1", porta), timeout=1).close()
+            return True
+        except OSError:
+            return False
+
+    def limpar_orfas(self, listar=None, no_ar=None, parar=None):
+        """Para as sessões de captura de painéis que já fecharam. Uma sessão sem ninguém lendo fica no
+        Windows e pode fazer todas as outras perderem os eventos: o FPS some sem erro nenhum.
+        Só para na segunda conferência seguida: outra cópia do painel pode estar abrindo."""
+        texto = (listar or (lambda: self._logman("query")))()
+        sem_dono = {n for n in re.findall(r"(?m)^(pcmonitor_\d+)\s", texto)
+                    if n != self.sessao and not (no_ar or self._porta_no_ar)(int(n.rsplit("_", 1)[1]))}
+        for n in sem_dono & self.suspeitas:
+            (parar or (lambda s: self._logman("stop", s)))(n)
+        self.suspeitas = sem_dono
+
     def deve_reiniciar(self, agora, sessao_viva=None):
         calado = agora - self.ultima_linha
         if calado <= self.SILENCIO_MAX:
@@ -274,11 +299,15 @@ class FpsReader(threading.Thread):
         return calado > self.SILENCIO_TOTAL or not (sessao_viva or self._sessao_viva)()
 
     def _vigia(self):
+        voltas = 0
         while True:
             time.sleep(15)
             p = self.proc
             if not p or p.poll() is not None:
                 continue
+            voltas += 1
+            if voltas % 2 == 0 and time.time() - self.ultima_linha > self.SILENCIO_MAX:
+                seguro("sessões órfãs", self.limpar_orfas)
             if time.time() - self.aberto_em > 10:
                 self.erro = None      # continua aberto: está capturando
             if self.deve_reiniciar(time.time()):

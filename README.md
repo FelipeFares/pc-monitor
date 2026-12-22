@@ -300,6 +300,7 @@ TERCEIROS.md                  licenças dos programas e fontes incluídos
 | FPS diz "sem permissão: reinicie o Windows" | Reinicie: o grupo novo só vale depois de entrar de novo. |
 | FPS diz "nenhum jogo na tela" com o jogo aberto | O jogo precisa estar em foco. Se o executável estiver em `FPS_IGNORE`, tire de lá. |
 | Bateria com `--%` e "sem leitura" | O aparelho não informa a carga. O DualSense por Bluetooth só informa com o suporte a controle PlayStation do Steam ligado, ou pelo cabo. |
+| FPS não aparece com nenhum jogo | Se outra cópia do painel foi fechada à força, a captura dela pode ter ficado no Windows. O painel limpa sozinho em até 2 minutos. |
 | A tela do tablet apaga | Veja se o botão TELA ACESA está verde, ou instale como app (seção acima). |
 | Parar o painel | Gerenciador de Tarefas → `pythonw.exe` (ou `desinstalar.ps1`). |
 
