@@ -10,11 +10,14 @@ pensado para tablet **deitado** (testado no Galaxy Tab S9 FE).
 <table>
 <tr>
 <td width="50%"><img src="docs/tela-ocioso.jpg" alt="Modo ocioso"><br><b>Modo ocioso</b>: relógio, servidor, última sessão e o que está tocando</td>
-<td width="50%"><img src="docs/tela-sessoes.jpg" alt="Sessões de jogo"><br><b>Sessões</b>: FPS médio, 1% low, temperaturas, energia e custo de cada jogatina</td>
+<td width="50%"><img src="docs/tela-sessoes.jpg" alt="Sessões de jogo"><br><b>Sessões</b>: FPS médio, 1% low, temperaturas, energia, custo, resumo do mês e comparação entre sessões do mesmo jogo</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/tela-controles.jpg" alt="Controles"><br><b>Controles</b>: mídia, volume, plano de energia, ventoinhas, clipe e fechar jogo</td>
+<td width="50%"><img src="docs/tela-controles.jpg" alt="Controles"><br><b>Controles</b>: mídia, volume, plano de energia, ventoinhas, clipe e fechar jogo, com PIN</td>
 <td width="50%"><img src="docs/tela-retrato.jpg" alt="Tablet em pé" width="60%"><br><b>Tablet em pé</b>: o painel se reorganiza na vertical</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/tela-ssds.jpg" alt="Saúde dos SSDs"><br><b>Saúde dos SSDs</b>: toque no quadro DISCO para ver vida restante, temperatura, espaço e TB gravados</td>
 </tr>
 </table>
 
