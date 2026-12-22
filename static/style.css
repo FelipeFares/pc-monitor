@@ -292,6 +292,10 @@ h1 span{color:var(--accent)}
 .ses-det{min-height:0;display:flex;flex-direction:column;gap:var(--gap);border:1px solid var(--border-soft);background:var(--surface);padding:.7rem .9rem;overflow:auto}
 .ses-det h3{font-family:var(--display);font-weight:400;font-size:clamp(1.6rem,5vh,2.6rem);line-height:1;letter-spacing:.04em;color:var(--ink)}
 .ses-det h3 small{font-family:var(--mono);font-size:.8rem;color:var(--muted);letter-spacing:0;margin-left:.6rem}
+.ses-acao{margin-left:.7rem;vertical-align:middle;letter-spacing:0;padding:.3rem .6rem}
+.ses-jogos .ign{color:var(--muted)}
+.ses-jogos .ign .mini{padding:.15rem .5rem}
+body[data-parado] .telas{opacity:.4;filter:grayscale(1)}
 .ses-num{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:2px}
 .ses-num div{background:var(--surface-2);padding:.35rem .55rem;display:flex;flex-direction:column}
 .ses-num .k{font-family:var(--label);font-weight:700;font-size:.72rem;letter-spacing:.06em;color:var(--accent)}

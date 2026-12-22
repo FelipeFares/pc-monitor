@@ -3,7 +3,10 @@
 Regras:
   * começa quando o mesmo jogo tem FPS por 30 s (pequenas falhas de até 10 s são toleradas);
   * termina quando o jogo some por 2 min (alt-tab e telas de carregamento não cortam a sessão);
-  * outro jogo por 30 s fecha a sessão atual e abre outra.
+  * outro jogo por 30 s fecha a sessão atual e abre outra;
+  * menos de 10 FPS de média nesses 30 s não é jogo (programas comuns redesenham de vez em quando);
+  * programas marcados como "não é jogo" ficam de fora, e as sessões deles somem das listas (continuam
+    no banco: desmarcar traz tudo de volta).
 
 O banco fica em dados/sessoes.db (fora do GitHub). Os resumos ficam para sempre;
 os pontos do gráfico (um a cada 5 s) são apagados depois de 90 dias.
@@ -17,6 +20,7 @@ import time
 INICIO_S = 30
 FALHA_CANDIDATO_S = 10
 FIM_S = 120
+FPS_MIN_JOGO = 10
 BALDE_S = 5
 RETER_DIAS = 90
 SALVAR_S = 30
@@ -39,6 +43,10 @@ CREATE TABLE IF NOT EXISTS sessoes (
 CREATE TABLE IF NOT EXISTS pontos (
   sessao INTEGER NOT NULL, t REAL NOT NULL,
   fps REAL, low1 REAL, gpu_t REAL, cpu_t REAL, gpu_w REAL, cpu_w REAL
+);
+CREATE TABLE IF NOT EXISTS jogos (
+  app TEXT PRIMARY KEY COLLATE NOCASE,
+  ignorado INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS pontos_sessao ON pontos(sessao, t);
 CREATE INDEX IF NOT EXISTS sessoes_inicio ON sessoes(inicio);
@@ -104,22 +112,46 @@ class Corrida:
 
 
 class Sessoes:
-    def __init__(self, pasta, config):
+    def __init__(self, pasta, config, nunca_jogo=()):
         os.makedirs(pasta, exist_ok=True)
         self.config = config
+        self.nunca_jogo = {x.lower() for x in nunca_jogo}   # lista que vem com o painel
+        self.marcados = {}                                  # app em minúsculas -> nome, marcados na tela
         self.lock = threading.Lock()
         self.db = sqlite3.connect(os.path.join(pasta, "sessoes.db"), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("ignorado", 1, self.ignorado)
         with self.lock:
             self.db.executescript(ESQUEMA)
             # sessões que ficaram abertas (painel fechado no meio do jogo): fecha no último ponto
             self.db.execute("""UPDATE sessoes SET fim = COALESCE(
                 (SELECT MAX(t) FROM pontos WHERE pontos.sessao = sessoes.id), inicio) WHERE fim IS NULL""")
             self.db.commit()
+            self._ler_marcados()
         self.limpar()
         self.atual = self.cand = None
         self.ultimo_tick = None
         self.salvo_em = 0.0
+
+    # --------------------------------------------------------- "não é jogo"
+    def _ler_marcados(self):
+        self.marcados = {r["app"].lower(): r["app"] for r in self.db.execute("SELECT app FROM jogos WHERE ignorado = 1")}
+
+    def ignorado(self, app):
+        app = (app or "").lower()
+        return app in self.marcados or app in self.nunca_jogo
+
+    def ignorar(self, app, sim):
+        with self.lock:
+            self.db.execute("INSERT INTO jogos (app, ignorado) VALUES (?, ?) "
+                            "ON CONFLICT(app) DO UPDATE SET ignorado = excluded.ignorado", (app, int(sim)))
+            self.db.commit()
+            self._ler_marcados()
+            if self.atual and self.ignorado(self.atual.jogo):
+                self._fechar(self.atual)
+                self.atual = None
+            if self.cand and self.ignorado(self.cand.jogo):
+                self.cand = None
 
     # ------------------------------------------------------------------ coleta
     def tick(self, snap, novos, agora=None):
@@ -137,7 +169,9 @@ class Sessoes:
                 if not self.cand or self.cand.jogo != jogo:
                     self.cand = Corrida(jogo, agora)
                 self._amostra(self.cand, snap, novos, agora, dt)
-                if agora - self.cand.inicio >= INICIO_S:
+                if agora - self.cand.inicio >= INICIO_S and (self.cand.fps_med or 0) < FPS_MIN_JOGO:
+                    self.cand = None              # quase parado: recomeça a contar
+                elif agora - self.cand.inicio >= INICIO_S:
                     if self.atual:
                         self._fechar(self.atual)
                     self._abrir(self.cand)
@@ -240,14 +274,15 @@ class Sessoes:
         with self.lock:
             if self.atual:
                 self._salvar(self.atual)
-            rows = self.db.execute("SELECT * FROM sessoes ORDER BY inicio DESC LIMIT ?", (limite,)).fetchall()
+            rows = self.db.execute("SELECT * FROM sessoes WHERE NOT ignorado(jogo) ORDER BY inicio DESC LIMIT ?", (limite,)).fetchall()
             jogos = self.db.execute("""SELECT jogo, COUNT(*) n, SUM(COALESCE(fim, ?) - inicio) seg,
-                MAX(inicio) ultima, SUM(wh) wh FROM sessoes GROUP BY jogo ORDER BY seg DESC""", (time.time(),)).fetchall()
+                MAX(inicio) ultima, SUM(wh) wh FROM sessoes WHERE NOT ignorado(jogo) GROUP BY jogo ORDER BY seg DESC""", (time.time(),)).fetchall()
         return {
             "sessoes": [self._linha(r) for r in rows],
             "jogos": [{**dict(j), "seg": round(j["seg"] or 0), "custo": self._custo(j["wh"])} for j in jogos],
             "candidato": {"jogo": self.cand.jogo, "falta": round(max(0, INICIO_S - (time.time() - self.cand.inicio)))}
             if self.cand else None,
+            "ignorados": sorted(self.marcados.values(), key=str.lower),
             "precoKwh": (self.config().get("energia") or {}).get("preco_kwh"),
         }
 

@@ -12,10 +12,12 @@ Uso:  python server.py [--port 8090]
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import ipaddress
 import json
 import mmap
 import os
 import re
+import socket
 import struct
 import subprocess
 import threading
@@ -31,9 +33,28 @@ from sessoes import Sessoes
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(ROOT, "static")
 INTERVAL = 1.0
+LEITURA_MAX_S = 10        # leitura mais velha que isso não vale: melhor "sem leitura" do que número congelado
+NOME_PC = socket.gethostname()
 
 state_lock = threading.Lock()
 state = {"ts": 0}
+
+
+def seguro(nome, fn, padrao=None):
+    """Uma fonte com erro fica sem leitura; as outras (e o painel) continuam."""
+    try:
+        return fn()
+    except Exception as e:
+        print(f"{nome}:", e)
+        return padrao
+
+
+def temperaturas():
+    """(CPU, GPU) para a curva das ventoinhas; None quando a coleta parou."""
+    with state_lock:
+        if time.time() - state.get("ts", 0) > LEITURA_MAX_S:
+            return None, None
+        return (state.get("cpu") or {}).get("temp"), (state.get("gpu") or {}).get("temp")
 
 
 # --------------------------------------------------------------------------- PDH
@@ -122,12 +143,23 @@ class GpuReader(threading.Thread):
 
     def __init__(self):
         super().__init__(daemon=True)
-        self.last = None
+        self.last, self.em, self.proc = None, 0.0, None
+
+    def _vigia(self):
+        """nvidia-smi travado não termina sozinho: derruba para o run() abrir outro."""
+        while True:
+            time.sleep(5)
+            p = self.proc
+            if p and p.poll() is None and time.time() - max(self.em, self.aberto_em) > LEITURA_MAX_S * 3:
+                p.kill()
 
     def run(self):
+        self.aberto_em = time.time()
+        threading.Thread(target=self._vigia, daemon=True).start()
         while True:
             try:
-                p = subprocess.Popen(
+                self.aberto_em = time.time()
+                p = self.proc = subprocess.Popen(
                     ["nvidia-smi", "--query-gpu=" + ",".join(GPU_FIELDS), "--format=csv,noheader,nounits",
                      "-lms", str(int(INTERVAL * 1000))],
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -135,14 +167,14 @@ class GpuReader(threading.Thread):
                 for line in p.stdout:
                     parts = [x.strip() for x in line.split(",")]
                     if len(parts) == len(GPU_FIELDS):
-                        self.last = dict(zip(GPU_FIELDS, parts))
+                        self.last, self.em = dict(zip(GPU_FIELDS, parts)), time.time()
             except Exception:
                 pass
             time.sleep(3)
 
     def snapshot(self):
         d = self.last
-        if not d:
+        if not d or time.time() - self.em > LEITURA_MAX_S:
             return None
 
         def num(k):
@@ -191,15 +223,25 @@ FPS_IGNORE = {"dwm.exe", "explorer.exe", "claude.exe", "chrome.exe", "msedge.exe
               "jellyfin desktop.exe", "jellyfinmediaplayer.exe", "jellyfin media player.exe", "mpv.exe",
               "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe", "potplayermini64.exe", "potplayer.exe", "kodi.exe",
               "plex.exe", "plex htpc.exe", "stremio.exe", "wwahost.exe", "netflix.exe", "primevideo.exe",
-              "disney+.exe", "itunes.exe", "applemusic.exe", "obs32.exe", "streamlabs obs.exe"}
+              "disney+.exe", "itunes.exe", "applemusic.exe", "obs32.exe", "streamlabs obs.exe",
+              # aplicativos que desenham pela placa de vídeo
+              "windowsterminal.exe", "gemini.exe", "antigravity.exe", "antigravity ide.exe", "cursor.exe",
+              "devenv.exe", "photos.exe", "notepad.exe", "taskmgr.exe", "telegram.exe", "chatgpt.exe",
+              "brave.exe", "vivaldi.exe", "notion.exe", "obsidian.exe", "batteryhub.exe"}
+
+
+def sem_exe(nome):
+    return re.sub(r"\.exe$", "", nome, flags=re.I)
 
 
 class FpsReader(threading.Thread):
     """Roda o PresentMon (Intel) e calcula FPS, 1% low e frametime do jogo em foco."""
 
-    # Se o PresentMon ficar esse tempo sem mandar nada (nem quadros do sistema), é reiniciado.
-    # Acontece quando outra cópia derruba a sessão de captura e ela volta "muda".
+    # Sem jogo aberto, o PresentMon fica calado, e isso é normal. Depois de SILENCIO_MAX segundos sem
+    # nada, confere se a sessão de captura do Windows ainda existe: se caiu, ele ficou "mudo" e é
+    # reiniciado. SILENCIO_TOTAL é só uma garantia.
     SILENCIO_MAX = 45
+    SILENCIO_TOTAL = 1800
 
     def __init__(self, port=8090):
         super().__init__(daemon=True)
@@ -211,16 +253,34 @@ class FpsReader(threading.Thread):
         self.now_ms = 0.0
         self.erro = None
         self.ultima_linha = time.time()
-        self.proc = None
+        self.proc, self.aberto_em, self.reiniciando = None, time.time(), False
+        self.ignorado = lambda app: False   # programas marcados como "não é jogo"
         # nome de sessão próprio por porta: duas cópias do painel não derrubam uma à outra
         self.sessao = f"pcmonitor_{port}"
 
+    def _sessao_viva(self):
+        try:
+            return subprocess.run(["logman", "query", self.sessao, "-ets"], capture_output=True, timeout=10,
+                                  creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return True   # não deu para saber: não reinicia à toa
+
+    def deve_reiniciar(self, agora, sessao_viva=None):
+        calado = agora - self.ultima_linha
+        if calado <= self.SILENCIO_MAX:
+            return False
+        return calado > self.SILENCIO_TOTAL or not (sessao_viva or self._sessao_viva)()
+
     def _vigia(self):
         while True:
-            time.sleep(5)
+            time.sleep(15)
             p = self.proc
-            if p and p.poll() is None and time.time() - self.ultima_linha > self.SILENCIO_MAX:
-                self.erro = "PresentMon sem resposta, reiniciando"
+            if not p or p.poll() is not None:
+                continue
+            if time.time() - self.aberto_em > 10:
+                self.erro = None      # continua aberto: está capturando
+            if self.deve_reiniciar(time.time()):
+                self.reiniciando = True
                 p.kill()
 
     def run(self):
@@ -240,7 +300,7 @@ class FpsReader(threading.Thread):
                     self.names.clear()
                     self.visto.clear()
                     self.now_ms = 0.0
-                self.ultima_linha = time.time()
+                self.ultima_linha = self.aberto_em = time.time()
                 p = self.proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                                  errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
                 header, ultima_msg = None, ""
@@ -275,10 +335,12 @@ class FpsReader(threading.Thread):
                         while dq and dq[0][0] < t - 10000:
                             dq.popleft()
                 p.wait()
-                self.erro = ultima_msg or "PresentMon parou"
+                if not self.reiniciando:
+                    self.erro = ultima_msg or "PresentMon parou"
             except Exception as e:
                 self.erro = str(e)
-            time.sleep(5)
+            time.sleep(1 if self.reiniciando else 5)
+            self.reiniciando = False
 
     @staticmethod
     def _foreground_pid():
@@ -295,11 +357,12 @@ class FpsReader(threading.Thread):
                 self.frames.pop(pid, None)
                 self.names.pop(pid, None)
                 self.visto.pop(pid, None)
-            if not self.frames:
+            jogos = {pid: dq for pid, dq in self.frames.items() if not self.ignorado(sem_exe(self.names.get(pid, "?")))}
+            if not jogos:
                 self.pid_atual = self.exe_atual = None
                 return {"fps": None, "erro": self.erro}
             fg = self._foreground_pid()
-            recent = {pid: sum(1 for t, _ in dq if t >= now - 2000) for pid, dq in self.frames.items()}
+            recent = {pid: sum(1 for t, _ in dq if t >= now - 2000) for pid, dq in jogos.items()}
             pid = fg if recent.get(fg) else max(recent, key=recent.get)
             dq = list(self.frames[pid])
             name = self.names.get(pid, "?")
@@ -316,7 +379,7 @@ class FpsReader(threading.Thread):
             "fps": round(1000 / avg, 1) if avg > 0 else None,
             "low1": round(1000 / p99, 1) if p99 > 0 else None,
             "frametime": round(avg, 2),
-            "app": re.sub(r"\.exe$", "", name, flags=re.I),
+            "app": sem_exe(name),
             "erro": None,
             "_novos": novos,  # uso interno (sessões); não vai para a página
         }
@@ -506,7 +569,10 @@ def read_baterias():
         idade = None
     devs = []
     for x in d.get("devices") or []:
-        devs.append({k: x.get(k) for k in ("name", "kind", "via", "percent", "charging", "asleep", "connected", "low")})
+        d1 = {k: x.get(k) for k in ("name", "kind", "via", "percent", "charging", "asleep", "connected", "low")}
+        if not isinstance(d1["percent"], (int, float)) or d1["percent"] < 0:
+            d1["percent"] = None      # -1: o aparelho não informa a carga (ex.: DualSense por Bluetooth)
+        devs.append(d1)
     return {"idade": round(idade) if idade is not None else None, "devices": devs}
 
 
@@ -524,6 +590,7 @@ CONFIG_PADRAO = {
         "folga": 3,               # °C abaixo do limite para o alerta de temperatura sumir
     },
     "g5": {"url": None, "nome": None},  # ex.: http://192.168.0.10/status.json, "Servidor"
+    "enderecos": [],                  # nomes extras usados para abrir o painel, ex.: ["pc.minharede.net"]
     "https": True,                    # https com certificado próprio do PC (dados/https); precisa do cryptography
     "controles": {"ligado": False},   # liga os botões que mexem no PC (mídia, volume, energia, fechar jogo)
     "energia": {
@@ -682,8 +749,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
     except Exception:
         cpu_name, threads, cores = "CPU", None, None
 
-    while True:
-        t0 = time.time()
+    def coletar():
+        nonlocal ultima_limpeza
         q.collect()
         cpu = q.value("cpu")
         if cpu is None:
@@ -699,8 +766,10 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
         rx = sum(v for k, v in q.array("netRx").items() if not re.search(r"loopback|isatap|teredo", k, re.I))
         tx = sum(v for k, v in q.array("netTx").items() if not re.search(r"loopback|isatap|teredo", k, re.I))
 
-        hw = read_lhm() or read_hwinfo()
-        hws = summarize_hwinfo(hw) if hw else None
+        hw = seguro("sensores", lambda: read_lhm() or read_hwinfo())
+        if hw and (hw.get("age") or 0) > LEITURA_MAX_S:
+            hw = None                 # HWiNFO aberto, mas sem atualizar
+        hws = seguro("resumo", lambda: summarize_hwinfo(hw)) if hw else None
 
         snap = {
             "ts": time.time(),
@@ -711,13 +780,13 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
                 "clock": round(base_mhz * perf / 100) if perf else None,
                 "coreUtil": [round(min(v, 100)) for _, _, v in core_list],
             },
-            "gpu": gpu.snapshot(),
+            "gpu": seguro("gpu", gpu.snapshot),
             "mem": memory(),
             "net": {"rx": rx * 8 / 1e6, "tx": tx * 8 / 1e6},
             "disk": {"read": (q.value("diskR") or 0) / 1e6, "write": (q.value("diskW") or 0) / 1e6},
             "hw": hws,
-            "fps": fps.snapshot(),
-            "baterias": read_baterias(),
+            "fps": seguro("fps", fps.snapshot, {"fps": None, "erro": "falha ao ler o FPS"}),
+            "baterias": seguro("baterias", read_baterias),
             "hwinfo": hw is not None,
             "fonte": (hw.get("source", "hwinfo") if hw else None),
         }
@@ -727,8 +796,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
             snap["cpu"]["power"] = hws["cpuPower"]
             snap["cpu"]["pClock"] = hws["pClock"]
             snap["cpu"]["eClock"] = hws["eClock"]
-        snap["g5"] = g5.snapshot()
-        snap["alertas"] = alertas.avaliar(snap, snap["g5"])
+        snap["g5"] = seguro("g5", g5.snapshot)
+        snap["alertas"] = seguro("alertas", lambda: alertas.avaliar(snap, snap["g5"]), [])
         novos = snap["fps"].pop("_novos", None)
         try:
             sessoes.tick(snap, novos)
@@ -738,11 +807,7 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
         except Exception as e:  # nunca derrubar o painel por causa do histórico
             print("sessoes:", e)
         snap["sessao"] = sessoes.atual_resumo()
-        try:
-            snap["midia"] = controles.midia_atual(win, jf)
-        except Exception as e:
-            snap["midia"] = None
-            print("midia:", e)
+        snap["midia"] = seguro("midia", lambda: controles.midia_atual(win, jf))
         ligado = bool(config()["controles"].get("ligado"))
         snap["controles"] = {
             "ligado": ligado,
@@ -754,10 +819,28 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
             state.clear()
             state.update(snap)
             state["_raw"] = hw["readings"] if hw else []
+
+    while True:
+        t0 = time.time()
+        seguro("coleta", coletar)     # se falhar, o "ts" fica velho e a página avisa
         time.sleep(max(0.05, INTERVAL - (time.time() - t0)))
 
 
 # ------------------------------------------------------------------------- HTTP
+def host_permitido(host):
+    """O endereço digitado é deste PC? Barra o site que aponta o próprio domínio para cá ("DNS
+    rebinding"): nesse ataque o navegador manda o nome do site, nunca o IP ou o nome do PC."""
+    host = (host or "").strip().lower()
+    host = host[1:].split("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0] if ":" in host else host
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    pc = NOME_PC.lower()
+    return host in {"localhost", pc, pc + ".local", *(str(e).lower() for e in config().get("enderecos") or [])}
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=STATIC, **kw)
@@ -807,14 +890,23 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _host_errado(self):
+        if host_permitido(self.headers.get("Host")):
+            return False
+        self._json({"ok": False, "msg": "endereço não reconhecido; acrescente em \"enderecos\" no config.local.json"}, 403)
+        return True
+
     def do_GET(self):
         if self._http_simples():
+            return
+        if self.path.startswith("/api/") and self._host_errado():
             return
         if self.path.split("?")[0] == "/ca.crt":
             return self._ca()
         if self.path.startswith("/api/stats"):
             with state_lock:
                 snap = {k: v for k, v in state.items() if k != "_raw"}
+            snap["idade"] = round(time.time() - snap["ts"], 1) if snap.get("ts") else None
             return self._json(snap)
         m = re.match(r"/api/jellyfin/imagem/([0-9a-f]{32})$", self.path)
         if m:
@@ -852,15 +944,29 @@ class Handler(SimpleHTTPRequestHandler):
         # cabeçalho próprio: um site qualquer aberto no navegador não consegue mandar (o CORS barra)
         if self.headers.get("X-PC-Monitor") != "1":
             return self.send_error(403)
-        if not config()["controles"].get("ligado"):
-            return self._json({"ok": False, "msg": "controles desligados no config.local.json"}, 403)
+        if self._host_errado():
+            return
         try:
             n = int(self.headers.get("Content-Length") or 0)
             pedido = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
-            msg = self._acao(pedido.get("acao"), pedido.get("valor"))
+            acao = pedido.get("acao")
+            if acao in self.ACOES_HISTORICO:     # só mexem no histórico do painel, não no PC
+                return self._json({"ok": True, "msg": self._historico(acao, pedido.get("valor"))})
+            if not config()["controles"].get("ligado"):
+                return self._json({"ok": False, "msg": "controles desligados no config.local.json"}, 403)
+            msg = self._acao(acao, pedido.get("valor"))
             return self._json({"ok": True, "msg": msg})
         except Exception as e:
             return self._json({"ok": False, "msg": str(e)}, 400)
+
+    ACOES_HISTORICO = ("nao_e_jogo", "e_jogo")
+
+    def _historico(self, acao, valor):
+        app = str(valor or "").strip()
+        if not app:
+            raise ValueError("faltou o programa")
+        self.sessoes.ignorar(app, acao == "nao_e_jogo")
+        return f"{app}: " + ("não conta mais como jogo" if acao == "nao_e_jogo" else "voltou a contar como jogo")
 
     def _acao(self, acao, valor):
         with state_lock:
@@ -912,20 +1018,16 @@ def main():
     gpu = GpuReader()
     gpu.start()
     fps = FpsReader(args.port)
-    fps.start()
     g5 = G5Reader()
     g5.start()
-    Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config)
+    Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config, {sem_exe(x) for x in FPS_IGNORE})
+    fps.ignorado = sessoes.ignorado
     Handler.win = win = controles.MidiaWindows()
     win.start()
     Handler.jf = jf = controles.Jellyfin(config)
     jf.start()
     Handler.fps = fps
-
-    def temperaturas():
-        with state_lock:
-            s = state
-            return (s.get("cpu") or {}).get("temp"), (s.get("gpu") or {}).get("temp")
+    fps.start()
     Handler.ven = ven = Ventoinhas(os.path.join(ROOT, "dados"), config, temperaturas)
     ven.start()
     threading.Thread(target=sampler, args=(gpu, fps, g5, sessoes, win, jf, ven), daemon=True).start()

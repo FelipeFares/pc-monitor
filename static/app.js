@@ -202,9 +202,9 @@ function baterias(b) {
   if (assin === batAssin) return;          // só redesenha quando algo muda
   batAssin = assin;
   $("batLista").innerHTML = devs.map((d) => {
-    const pct = d.percent, off = d.connected === false || d.asleep;
+    const pct = d.percent, off = d.connected === false || d.asleep || pct == null;
     const st = off ? "off" : d.charging ? "carregando" : d.low || pct <= 20 ? "baixa" : pct <= 40 ? "meio" : "ok";
-    const extra = d.connected === false ? "desconectado" : d.asleep ? "dormindo" : d.charging ? "⚡ carregando" : "";
+    const extra = d.connected === false ? "desconectado" : d.asleep ? "dormindo" : d.charging ? "⚡ carregando" : pct == null ? "sem leitura" : "";
     const curto = (d.name || "").replace(/\b(wireless|keyboard|mouse|gaming|controller|headset|teclado|sem fio)\b/gi, "").replace(/\s+/g, " ").trim() || d.name;
     const svg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[KIND[d.kind] || "outro"]}</svg>`;
     return `<div class="bat" data-st="${st}" title="${esc(d.name)} · ${esc(d.via || "")}">${svg}
@@ -215,6 +215,7 @@ function baterias(b) {
 }
 
 /* ---------------------------------------------------------- atualização */
+const PARADO_S = 8;
 let falhas = 0, cpuPowerMax = 65;
 function render(s) {
   const g = s.gpu || {}, c = s.cpu || {}, hw = s.hw || {}, m = s.mem || {};
@@ -276,7 +277,7 @@ function render(s) {
   $("fpsLow").textContent = fpsOn && low != null ? `1% ${fmt(low)}` : "";
   $("fpsSub").textContent = fpsOn
     ? [pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === pm.app && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
-    : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : "nenhum jogo na tela";
+    : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : pm.erro ? `leitor de FPS com erro: ${pm.erro}` : "nenhum jogo na tela";
   $("sensFonte").textContent = `${s.fonte === "lhm" ? "LibreHardwareMonitor" : s.fonte === "hwinfo" ? "HWiNFO" : "sem fonte"} · atual / mín / máx`;
   $("pkGpu").textContent = fmt(pico.gpu); $("pkCpu").textContent = fmt(pico.cpu);
   $("pkDesde").textContent = new Date(pico.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -302,6 +303,10 @@ function render(s) {
   if (gh === "hot" || ch === "hot") { p.dataset.tone = "alert"; p.innerHTML = "TEMP. ALTA <i>警告</i>"; }
   else if (gh === "warm" || ch === "warm") { p.dataset.tone = "warn"; p.innerHTML = "ATENÇÃO <i>注意</i>"; }
   else { p.dataset.tone = "ok"; p.innerHTML = "TUDO NO AR <i>稼働</i>"; }
+  // o servidor responde, mas a coleta parou: os números da tela são velhos
+  const parado = s.idade > PARADO_S;
+  document.body.toggleAttribute("data-parado", parado);
+  if (parado) { p.dataset.tone = "alert"; p.innerHTML = `DADOS PARADOS HÁ ${dur(s.idade)} <i>停止</i>`; }
   if ((s.alertas || []).length && p.dataset.tone !== "alert") { p.dataset.tone = "alert"; p.innerHTML = "ALERTA <i>警報</i>"; }
 
   alarmes(s.alertas || []);
@@ -375,11 +380,12 @@ function pararSom() { clearInterval(somTimer); somTimer = null; }
 
 async function tick() {
   try {
-    const r = await fetch("/api/stats", { cache: "no-store" });
+    const r = await fetch("/api/stats", { cache: "no-store", signal: AbortSignal.timeout(5000) });
     const s = await r.json();
-    if (s.ts) { falhas = 0; render(s); }
+    falhas = 0;
+    if (s.ts) render(s);
   } catch (e) {
-    if (++falhas >= 3) { const p = $("plate"); p.dataset.tone = "alert"; p.innerHTML = "SEM SINAL <i>切断</i>"; }
+    if (++falhas >= 3) { document.body.toggleAttribute("data-parado", true); const p = $("plate"); p.dataset.tone = "alert"; p.innerHTML = "SEM SINAL <i>切断</i>"; }
   } finally {
     setTimeout(tick, 1000);
   }
@@ -487,12 +493,16 @@ async function puxarSessoes() {
   $("sesJogos").innerHTML = L.jogos.length
     ? `<h3>POR JOGO · 合計</h3>` + L.jogos.map((j) => `<div>${esc(j.jogo)}<span>${horas(j.seg)} · ${j.n}×${j.custo != null ? " · " + reais(j.custo) : ""}</span></div>`).join("")
     : "";
-  $("sesJogos").hidden = !L.jogos.length;
+  if (L.ignorados.length) $("sesJogos").innerHTML += `<h3>NÃO SÃO JOGOS</h3>` + L.ignorados.map((a) =>
+    `<div class="ign">${esc(a)}<button type="button" class="mini" data-ejogo="${esc(a)}">é jogo</button></div>`).join("");
+  $("sesJogos").hidden = !L.jogos.length && !L.ignorados.length;
   $("sesLista").innerHTML = L.sessoes.map((x) => `<li data-id="${x.id}" aria-current="${x.id === sesSel}">
       <b>${esc(x.jogo)}</b><em>${fmt(x.fps_med)} fps</em>
       <span>${x.aoVivo ? `<span class="vivo">● AO VIVO</span>` : dataCurta(x.inicio)} · ${dur(x.dur)}</span><em>${x.gpu_tmax != null ? fmt(x.gpu_tmax) + "°" : ""}</em></li>`).join("");
   if (sesSel == null && L.sessoes.length) sesSel = L.sessoes[0].id;
+  if (sesSel != null && !L.sessoes.some((x) => x.id === sesSel)) sesSel = L.sessoes.length ? L.sessoes[0].id : null;
   if (sesSel != null) abrirSessao(sesSel, true);
+  else $("sesDet").innerHTML = `<p class="ses-vazio">Nenhuma sessão ainda. Uma sessão começa quando um jogo fica 30 s com FPS na tela.</p>`;
 }
 
 async function abrirSessao(id, silencioso) {
@@ -506,7 +516,7 @@ async function abrirSessao(id, silencioso) {
   const lim = [d.lim_power_s && `energia ${dur(d.lim_power_s)}`, d.lim_term_s && `temperatura ${dur(d.lim_term_s)}`].filter(Boolean).join(" · ");
   const rolagem = $("sesDet").scrollTop;
   $("sesDet").innerHTML = `
-    <h3>${esc(d.jogo)}<small>${d.aoVivo ? "● ao vivo · " : ""}${dataCurta(d.inicio)} · ${dur(d.dur)}</small></h3>
+    <h3>${esc(d.jogo)}<button type="button" class="mini ses-acao" data-naojogo="${esc(d.jogo)}">não é jogo</button><small>${d.aoVivo ? "● ao vivo · " : ""}${dataCurta(d.inicio)} · ${dur(d.dur)}</small></h3>
     <div class="ses-num">
       ${n("FPS MÉDIO", fmt(d.fps_med))}${n("1% LOW", fmt(d.fps_low1))}${n("MÍNIMO", fmt(d.fps_min), "média 5 s")}
       ${n("GPU MÁX / MÉD", `${fmt(d.gpu_tmax)}°`, `${fmt(d.gpu_tmed)}°`, quente(d.gpu_tmax, LIM.gpu))}
@@ -581,6 +591,14 @@ function desenharSessao(canvas, pts) {
 }
 
 $("sesLista").addEventListener("click", (e) => { const li = e.target.closest("li[data-id]"); if (li) abrirSessao(+li.dataset.id); });
+
+/* "não é jogo": o programa some do histórico e não conta mais; dá para voltar atrás na lista ao lado */
+$("telaSessoes").addEventListener("click", async (e) => {
+  const nao = e.target.closest("[data-naojogo]"), sim = e.target.closest("[data-ejogo]");
+  if (nao && await confirmar(`<b>${esc(nao.dataset.naojogo)}</b> não é um jogo?<br>As sessões dele somem do histórico e ele não conta mais.<br>Dá para desfazer na lista "Não são jogos".`, "NÃO É JOGO")) {
+    await controle("nao_e_jogo", nao.dataset.naojogo); puxarSessoes();
+  } else if (sim) { await controle("e_jogo", sim.dataset.ejogo); puxarSessoes(); }
+});
 
 /* ---------------------------------------------------------- telas */
 /* As telas ficam lado a lado num contêiner com scroll-snap: desliza com o dedo ou toca na aba. */
@@ -849,13 +867,21 @@ document.addEventListener("click", (e) => {
 $("volBarra").addEventListener("pointerdown", () => (arrastandoVol = true));
 $("volBarra").addEventListener("change", () => { arrastandoVol = false; controle("volume", +$("volBarra").value); });
 
+/* pergunta na tela inteira; devolve true ou false */
+let responder = null;
+function confirmar(html, sim) {
+  $("confTexto").innerHTML = html; $("confSim").textContent = sim; $("confirma").hidden = false;
+  if (responder) responder(false);
+  return new Promise((ok) => (responder = ok));
+}
+function resposta(v) { $("confirma").hidden = true; if (responder) responder(v); responder = null; }
+$("confNao").onclick = () => resposta(false);
+$("confSim").onclick = () => resposta(true);
+
 /* fechar o jogo pede confirmação */
-$("btnFecharJogo").onclick = (e) => {
+$("btnFecharJogo").onclick = async (e) => {
   e.stopPropagation();
   const b = $("btnFecharJogo");
-  $("confTexto").innerHTML = `Fechar <b>${esc(b.dataset.app)}</b> à força?<br>O que não foi salvo no jogo será perdido.`;
-  $("confSim").dataset.pid = b.dataset.pid;
-  $("confirma").hidden = false;
+  const pid = +b.dataset.pid;
+  if (await confirmar(`Fechar <b>${esc(b.dataset.app)}</b> à força?<br>O que não foi salvo no jogo será perdido.`, "FECHAR")) controle("fechar_jogo", pid);
 };
-$("confNao").onclick = () => ($("confirma").hidden = true);
-$("confSim").onclick = () => { $("confirma").hidden = true; controle("fechar_jogo", +$("confSim").dataset.pid); };
