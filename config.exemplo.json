@@ -6,6 +6,7 @@
     "cpu_temp": 90,
     "bateria": 15,
     "gpu_termico_s": 10,
+    "ssd_vida": 10,
     "g5_disco": 90,
     "folga": 3
   },

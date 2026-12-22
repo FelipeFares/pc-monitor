@@ -101,7 +101,7 @@
       <div class="tile"><span class="k">PICO SESSÃO <i>最大</i></span><span class="v duo"><b id="pkGpu">--</b><small>GPU</small><b id="pkCpu">--</b><small>CPU</small></span><span class="sub"><button type="button" class="mini" id="btnZerar">zerar</button> <span id="pkDesde">--</span></span></div>
       <div class="tile"><span class="k">VENTOINHAS <i>送風</i></span><span class="lista" id="fans">--</span></div>
       <div class="tile"><span class="k">REDE <i>通信</i></span><span class="v"><b id="netRx">--</b><small>Mb/s ↓</small></span><span class="sub" id="netTx">↑ --</span></div>
-      <div class="tile"><span class="k">DISCO <i>格納</i></span><span class="lista" id="disco">--</span></div>
+      <div class="tile tocavel" id="tDisco" role="button" tabindex="0" title="saúde dos SSDs"><span class="k">DISCO <i>格納</i></span><span class="lista" id="disco">--</span></div>
       <div class="tile baterias" id="tBat" hidden>
         <span class="k">BATERIAS <i>電池</i></span>
         <div class="bat-lista" id="batLista"></div>
@@ -113,6 +113,7 @@
       <h2 class="titulo"><span class="jp">記録</span> Sessões de jogo <small id="sesInfo"></small></h2>
       <div class="ses-corpo">
         <aside class="ses-lado">
+          <div class="ses-meses" id="sesMeses" hidden></div>
           <div class="ses-jogos" id="sesJogos"></div>
           <ol class="ses-lista" id="sesLista"></ol>
         </aside>
@@ -123,7 +124,8 @@
     </section>
 
     <section class="tela tela-controles" id="telaControles" data-tela="2" aria-label="Controles">
-      <h2 class="titulo"><span class="jp">操作</span> Controles <small id="ctlInfo"></small></h2>
+      <h2 class="titulo"><span class="jp">操作</span> Controles <small id="ctlInfo"></small>
+        <span class="ctl-pin" id="ctlPin" hidden><button class="btn" id="btnPin" type="button">CRIAR PIN</button><button class="btn" id="btnPinTirar" type="button">REMOVER PIN</button></span></h2>
       <div class="ctl-off" id="ctlOff" hidden>
         <b>CONTROLES DESLIGADOS</b> — para o tablet poder mexer no PC, coloque
         <code>"controles": {"ligado": true}</code> no <code>config.local.json</code>, ao lado do <code>server.py</code>.
@@ -178,6 +180,17 @@
       </div>
     </div>
   </div>
+  <form class="confirma pergunta" id="pergunta" hidden role="dialog" aria-labelledby="pergTitulo" autocomplete="off">
+    <div class="confirma-caixa">
+      <h2 id="pergTitulo"></h2>
+      <p id="pergTexto"></p>
+      <input class="busca" id="pergCampo">
+      <div class="ctl-par">
+        <button class="ctl-grande" id="pergNao" type="button">CANCELAR</button>
+        <button class="ctl-grande" type="submit">OK</button>
+      </div>
+    </div>
+  </form>
   <div class="aviso-rapido" id="avisoRapido" hidden></div>
 
   <div class="sensores" id="sensores" hidden>
@@ -186,6 +199,14 @@
         <button class="btn" id="btnFechar" type="button">FECHAR <i>閉</i></button></h2>
       <input class="busca" id="busca" type="search" placeholder="filtrar (ex.: core, fan, ssd)" autocomplete="off">
       <div class="sens-lista" id="sensLista"></div>
+    </div>
+  </div>
+
+  <div class="sensores" id="ssds" hidden>
+    <div class="sensores-in">
+      <h2 class="titulo"><span class="jp">格納</span> Saúde dos SSDs
+        <button class="btn" id="btnFecharSsds" type="button">FECHAR <i>閉</i></button></h2>
+      <div class="ssd-lista" id="ssdLista"></div>
     </div>
   </div>
 
