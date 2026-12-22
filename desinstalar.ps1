@@ -4,6 +4,7 @@ Remove-Item $lnk -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "name='pythonw.exe' or name='pyw.exe'" |
   Where-Object CommandLine -match 'server\.py' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Get-Process PresentMon -ErrorAction SilentlyContinue | Stop-Process -Force
+logman stop pcmonitor_8090 -ets | Out-Null   # senão a sessão de captura fica no Windows e atrapalha outros programas
 Write-Host "Atalho removido e painel parado."
 Write-Host "Para tirar a regra de firewall e o grupo (como administrador):"
 Write-Host "  Remove-NetFirewallRule -DisplayName 'PC Monitor (8090)'"
