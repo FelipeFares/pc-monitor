@@ -68,6 +68,7 @@ ou **IP fixo** e reserve o IP atual do PC.
   Se ficar laranja piscando, toque em qualquer lugar da página.
 - **SENSORES**: lista todas as leituras do LibreHardwareMonitor, com busca.
 - **DISCO**: toque no quadro para ver a saúde dos SSDs (vida restante, TB gravados, tempo ligado, espaço livre).
+  O **♥** é a vida restante de cada um.
 - **PICO SESSÃO → zerar**: zera as temperaturas máximas registradas.
 
 ### HTTPS e o certificado no tablet (uma vez só)

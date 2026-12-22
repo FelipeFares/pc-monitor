@@ -290,7 +290,7 @@ function render(s) {
   $("netRx").textContent = fmt(s.net?.rx, s.net?.rx < 10 ? 1 : 0);
   $("netTx").textContent = `↑ ${fmt(s.net?.tx, 1)} Mb/s`;
   const dsk = [`<span>L</span> <em>${fmt(s.disk?.read, 1)}</em> <span>E</span> <em>${fmt(s.disk?.write, 1)}</em> <span>MB/s</span>`];
-  (hw.drives || []).slice(0, 2).forEach((d) => dsk.push(`<span>${d.name.slice(0, 14)}</span> <em>${d.temp}°</em>${d.vida != null ? ` <span>vida</span> <em>${d.vida}%</em>` : ""}`));
+  (hw.drives || []).slice(0, 2).forEach((d) => dsk.push(`<span>${d.name.slice(0, 14)}</span> <em>${d.temp}°</em>${d.vida != null ? ` <em title="vida restante">♥${d.vida}%</em>` : ""}`));
   $("disco").innerHTML = dsk.join("<br>");
 
   baterias(s.baterias);
