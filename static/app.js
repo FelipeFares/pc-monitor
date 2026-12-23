@@ -792,7 +792,7 @@ const ICO = {
   play: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path d="M6 4h4.2v16H6zM13.8 4H18v16h-4.2z"/></svg>',
 };
-let ctl = { ligado: false }, midia = null, chaveMidia = "", avisoTimer = null, arrastandoVol = false;
+let ctl = { ligado: false }, midia = null, chaveMidia = "", avisoTimer = null, arrastandoVol = false, arrastandoSom = false;
 
 function avisar(texto, erro) {
   const el = $("avisoRapido");
@@ -916,6 +916,14 @@ function ctlRender(s) {
   $("btnMudo").setAttribute("aria-pressed", String(!!(midia && midia.mudo)));
   if (!arrastandoVol && vol != null) $("volBarra").value = vol;
 
+  const som = ctl.som, temSom = !!som && som.volume != null;
+  $("somNome").textContent = !som ? "nenhum jogo aberto" : temSom ? som.nome || som.app : (som.nome || som.app) + ": ainda sem som";
+  $("somNum").textContent = temSom ? som.volume : "--";
+  $("somNum").classList.toggle("mudo", temSom && som.mudo);
+  $("btnMudoJogo").setAttribute("aria-pressed", String(temSom && som.mudo));
+  $("ctlSom").querySelectorAll("button,input").forEach((e) => (e.disabled = !temSom));
+  if (!arrastandoSom && temSom) $("somBarra").value = som.volume;
+
   const en = ctl.energia || {};
   $("nomeDesempenho").textContent = en.desempenho || "não encontrado";
   $("nomeEquilibrado").textContent = en.equilibrado || "não encontrado";
@@ -953,6 +961,8 @@ document.addEventListener("click", (e) => {
     const atual = midia && midia.volume != null ? midia.volume : +$("volBarra").value;
     return controle("volume", Math.max(0, Math.min(100, atual + +b.dataset.passo)));
   }
+  if (a === "volume_jogo") return volumeJogo((ctl.som ? ctl.som.volume : 0) + +b.dataset.passo);
+  if (a === "mudo_jogo") return ctl.som && controle(a, ctl.som.pid);
   if (a === "legenda") {
     if (!midia) return;
     return controle("legenda", midia.legenda >= 0 ? -1 : midia.legendas[0].index);
@@ -961,6 +971,10 @@ document.addEventListener("click", (e) => {
 });
 $("volBarra").addEventListener("pointerdown", () => (arrastandoVol = true));
 $("volBarra").addEventListener("change", () => { arrastandoVol = false; controle("volume", +$("volBarra").value); });
+
+function volumeJogo(v) { if (ctl.som) controle("volume_jogo", { pid: ctl.som.pid, volume: Math.max(0, Math.min(100, v)) }); }
+$("somBarra").addEventListener("pointerdown", () => (arrastandoSom = true));
+$("somBarra").addEventListener("change", () => { arrastandoSom = false; volumeJogo(+$("somBarra").value); });
 
 /* pergunta na tela inteira; devolve true ou false */
 let responder = null;

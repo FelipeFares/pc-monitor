@@ -142,6 +142,16 @@
           </div>
           <input class="vol-barra" id="volBarra" type="range" min="0" max="100" step="1" aria-label="volume">
         </div>
+        <div class="tile ctl-vol" id="ctlSom">
+          <span class="k">VOLUME DO JOGO <i>遊戯</i><em class="som-nome" id="somNome"></em></span>
+          <div class="vol-linha">
+            <button class="btn-ico" type="button" data-acao="volume_jogo" data-passo="-5" aria-label="baixar volume do jogo">−</button>
+            <b class="vol-num" id="somNum">--</b>
+            <button class="btn-ico" type="button" data-acao="volume_jogo" data-passo="5" aria-label="subir volume do jogo">+</button>
+            <button class="btn ctl-mudo" id="btnMudoJogo" type="button" data-acao="mudo_jogo">MUDO <i>消音</i></button>
+          </div>
+          <input class="vol-barra" id="somBarra" type="range" min="0" max="100" step="1" aria-label="volume do jogo">
+        </div>
         <div class="tile ctl-energia">
           <span class="k">PLANO DE ENERGIA <i>電源</i></span>
           <div class="ctl-par">
