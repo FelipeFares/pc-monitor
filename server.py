@@ -877,11 +877,18 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
         snap["sessao"] = sessoes.atual_resumo()
         snap["midia"] = seguro("midia", lambda: controles.midia_atual(win, jf))
         ligado = bool(config()["controles"].get("ligado"))
+        som = None
+        if ligado and win:
+            seguro("volume do jogo", lambda: win.seguir_jogo(fps.pid_atual, fps.exe_atual))
+            som = seguro("volume do jogo", win.som_do_jogo)
+            if som:
+                som["nome"] = sessoes.nome(som["app"])
         snap["controles"] = {
             "ligado": ligado,
             "energia": controles.energia_snapshot() if ligado else None,
             "jogo": {"app": fps.exe_atual, "pid": fps.pid_atual} if fps.pid_atual else None,
             "ventoinhas": ven.snapshot() if ligado else None,
+            "som": som,
         }
         with state_lock:
             state.clear()
@@ -1084,6 +1091,12 @@ class Handler(SimpleHTTPRequestHandler):
             return "ok"
         if acao == "mudo":
             self.win.comando("mudo")
+            return "ok"
+        if acao == "volume_jogo":
+            self.win.volume_jogo(valor.get("pid"), valor.get("volume"))
+            return "ok"
+        if acao == "mudo_jogo":
+            self.win.mudo_jogo(valor)
             return "ok"
         if acao == "clipe":
             controles.clipe_nvidia()

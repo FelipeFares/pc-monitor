@@ -33,6 +33,7 @@ class MidiaWindows(threading.Thread):
         super().__init__(daemon=True)
         self.estado, self.proc, self.erro = {}, None, None
         self.lock = threading.Lock()
+        self.exes = {}      # pid -> programa, dos jogos que já apareceram
 
     def run(self):
         while True:
@@ -70,6 +71,40 @@ class MidiaWindows(threading.Thread):
         if not d or time.time() - d.get("recebido", 0) > 5:
             return None
         return d
+
+    # ---- volume só do jogo
+    def seguir_jogo(self, pid, exe):
+        """Diz ao ajudante qual é o jogo. Sem jogo na tela (pausado, minimizado) ele continua no último,
+        até o programa fechar: é justamente quando se está vendo um vídeo que o volume faz falta."""
+        d = self.snapshot()
+        if not pid or not d:
+            return
+        self.exes[pid] = exe
+        if d.get("jogoPid") != pid:
+            self.comando(f"jogo {int(pid)}")
+
+    def som_do_jogo(self):
+        """volume None = o jogo está aberto, mas ainda não tocou som nenhum."""
+        d = self.snapshot()
+        pid = d and d.get("jogoPid")
+        if not pid:
+            return None
+        return {"pid": pid, "app": re.sub(r"\.exe$", "", self.exes.get(pid) or "jogo", flags=re.I),
+                "volume": d.get("jogoVol"), "mudo": bool(d.get("jogoMudo"))}
+
+    def _conferir_jogo(self, pid):
+        j = self.som_do_jogo()
+        if not j or not pid or int(pid) != j["pid"]:
+            raise RuntimeError("o jogo mudou; confira e tente de novo")
+        if j["volume"] is None:
+            raise RuntimeError("o jogo ainda não tocou nenhum som")
+        return j["pid"]
+
+    def volume_jogo(self, pid, volume):
+        self.comando(f"voljogo {self._conferir_jogo(pid)} {max(0, min(100, int(volume)))}")
+
+    def mudo_jogo(self, pid):
+        self.comando(f"mudojogo {self._conferir_jogo(pid)}")
 
 
 # --------------------------------------------------------------------- Jellyfin

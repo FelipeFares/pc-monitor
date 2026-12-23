@@ -169,6 +169,8 @@ A terceira tela deixa o tablet mexer no PC:
   e mostra também o que toca em outros aparelhos. Os apps que não aceitam controle remoto, como o de
   Android, aparecem só como informação.
 - **Volume do PC:** − / +, barra e mudo.
+- **Volume do jogo:** o mesmo, só para o jogo aberto, sem mexer no vídeo ou na música. Continua ali com o
+  jogo pausado ou minimizado. É o volume do Mixer do Windows, que o próprio Windows guarda por programa.
 - **Plano de energia:** Desempenho (o *Desempenho Máximo/Ultimate* ou, se não houver, o *Alto desempenho*)
   e Equilibrado. O ativo fica aceso.
 - **Ventoinhas do gabinete:** Padrão e Máximo. Enquanto ninguém aperta, quem manda é a placa-mãe. Ao
