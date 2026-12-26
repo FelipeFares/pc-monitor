@@ -146,17 +146,26 @@ class Jellyfin(threading.Thread):
             time.sleep(2)
 
     def _legendas(self, s):
+        """Todas as legendas do que está tocando. A sessão já traz a lista; se não trouxer, pergunta uma vez."""
         it = s["NowPlayingItem"]
-        if it["Id"] not in self.streams:
-            streams = it.get("MediaStreams")
-            if streams is None:
+        streams = it.get("MediaStreams")
+        if streams is None:
+            if it["Id"] not in self.streams:
                 try:
-                    streams = (self._req(f'/Users/{s["UserId"]}/Items/{it["Id"]}') or {}).get("MediaStreams") or []
+                    self.streams[it["Id"]] = (self._req(f'/Users/{s["UserId"]}/Items/{it["Id"]}') or {}).get("MediaStreams") or []
                 except Exception:
-                    streams = []
-            self.streams[it["Id"]] = [{"index": m["Index"], "nome": m.get("DisplayTitle") or m.get("Language") or "?"}
-                                      for m in streams if m.get("Type") == "Subtitle"]
-        return self.streams[it["Id"]]
+                    return []          # sem guardar: tenta de novo na próxima leitura
+            streams = self.streams[it["Id"]]
+        lista = [{"index": m["Index"], "nome": m.get("DisplayTitle") or m.get("Language") or "?"}
+                 for m in streams if m.get("Type") == "Subtitle"]
+        nomes = [x["nome"] for x in lista]
+        vistos = {}
+        for x in lista:                # nomes iguais: numera, para dar para distinguir
+            n = x["nome"]
+            if nomes.count(n) > 1:
+                vistos[n] = vistos.get(n, 0) + 1
+                x["nome"] = f"{n} ({vistos[n]})"
+        return lista
 
     def escolher(self):
         """A sessão do PC primeiro; senão qualquer outra que esteja tocando."""
@@ -196,8 +205,12 @@ class Jellyfin(threading.Thread):
             alvo = max(0, int(pos + float(valor) * 1e7))
             self._req(f"/Sessions/{sid}/Playing/Seek?seekPositionTicks={alvo}", "POST")
         elif acao == "legenda":
+            indice = int(valor)        # -1 desliga
+            s = next((x for x in self.sessoes if x["Id"] == sid), None)
+            if indice != -1 and (not s or indice not in [x["index"] for x in self._legendas(s)]):
+                raise RuntimeError("essa legenda não é do que está tocando agora")
             self._req(f"/Sessions/{sid}/Command", "POST",
-                      {"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": str(int(valor))}})
+                      {"Name": "SetSubtitleStreamIndex", "Arguments": {"Index": str(indice)}})
         else:
             raise ValueError(acao)
 

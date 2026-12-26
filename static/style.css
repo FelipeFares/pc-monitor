@@ -318,6 +318,10 @@ body[data-parado] .telas{opacity:.4;filter:grayscale(1)}
 .ctl-pin{margin-left:auto;display:flex;gap:.5rem}
 .ctl-pin[hidden],.ctl-pin [hidden]{display:none}
 .pergunta .confirma-caixa{border-color:var(--accent);min-width:min(92vw,420px)}
+.escolha .confirma-caixa{border-color:var(--accent);width:min(92vw,560px);max-height:92vh}
+.escolha-lista{display:flex;flex-direction:column;gap:.5rem;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--accent) transparent}
+.escolha-lista button{flex:none;min-height:3.4rem;padding:.6rem 1rem;border:1px solid var(--border);background:rgba(240,135,36,.06);color:var(--ink);font-family:var(--label);font-weight:700;font-size:1.1rem;text-align:left;overflow-wrap:anywhere}
+.escolha-lista button[aria-pressed=true]{background:var(--mint);color:var(--bg);border-color:var(--mint)}
 .pergunta input{font-size:1.3rem;text-align:center}
 .ssd-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--gap);overflow:auto;align-content:start}
 .ssd{border:1px solid var(--border-soft);background:var(--surface);padding:.8rem 1rem;display:flex;flex-direction:column;gap:.6rem}

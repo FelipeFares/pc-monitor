@@ -165,9 +165,9 @@ A terceira tela deixa o tablet mexer no PC:
   o que estiver tocando no Windows: Spotify, YouTube, Netflix, Jellyfin Desktop e qualquer player que apareça
   no controle de mídia do Windows. Toque na barra de progresso para pular.
 - **Jellyfin (opcional):** com `jellyfin.url` e `jellyfin.api_key` no `config.local.json` (a chave se cria
-  em *Painel → Chaves de API*), o cartão mostra capa, episódio e progresso, liga e desliga a legenda (CC),
-  e mostra também o que toca em outros aparelhos. Os apps que não aceitam controle remoto, como o de
-  Android, aparecem só como informação.
+  em *Painel → Chaves de API*), o cartão mostra capa, episódio e progresso.
+  O botão CC abre a lista de legendas do episódio, para trocar ou desligar. O cartão mostra também o que
+  toca em outros aparelhos; os apps que não aceitam controle remoto, como o de Android, aparecem só como informação.
 - **Volume do PC:** − / +, barra e mudo.
 - **Volume do jogo:** o mesmo, só para o jogo aberto, sem mexer no vídeo ou na música. Continua ali com o
   jogo pausado ou minimizado. É o volume do Mixer do Windows, que o próprio Windows guarda por programa.

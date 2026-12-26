@@ -882,7 +882,7 @@ function htmlMidia(m, compacto) {
       <button class="btn-ico play" type="button" data-acao="toggle" ${dis(jf || m.podePausar)} aria-label="${m.tocando ? "pausar" : "tocar"}">${m.tocando ? ICO.pause : ICO.play}</button>
       ${compacto ? "" : `<button class="btn-ico txt" type="button" data-acao="seek" data-valor="30" ${dis(busca)}>+30</button>`}
       <button class="btn-ico" type="button" data-acao="next" ${dis(jf || m.podeProx)} aria-label="próxima">${ICO.next}</button>
-      ${temLeg && !compacto ? `<button class="btn-ico txt" type="button" data-acao="legenda" aria-pressed="${m.legenda >= 0}" ${dis(true)} title="legenda">CC</button>` : ""}
+      ${temLeg && !compacto ? `<button class="btn-ico txt" type="button" data-acao="legenda" aria-pressed="${m.legenda >= 0}" ${dis(true)} title="escolher a legenda" aria-haspopup="dialog">CC</button>` : ""}
     </div>
     ${!m.controlavel ? `<p class="midia-ro">só informação: esse aparelho não aceita controle remoto</p>` : !ctl.ligado ? `<p class="midia-ro">controles desligados</p>` : ""}`;
 }
@@ -898,7 +898,7 @@ function ctlRender(s) {
   midia = s.midia;
   const m = midia && midia.fonte ? midia : null;
   // cartão de mídia: só redesenha quando algo além do tempo muda (os botões não piscam)
-  const chave = JSON.stringify([ctl.ligado, m && [m.fonte, m.titulo, m.serie, m.episodio, m.artista, m.app, m.tocando, m.controlavel, m.legenda, m.imagem, m.aparelho, !!m.dur]]);
+  const chave = JSON.stringify([ctl.ligado, m && [m.fonte, m.titulo, m.serie, m.episodio, m.artista, m.app, m.tocando, m.controlavel, m.legenda, m.legendas, m.imagem, m.aparelho, !!m.dur]]);
   if (chave !== chaveMidia) {
     chaveMidia = chave;
     $("ctlMidia").innerHTML = htmlMidia(m, false);
@@ -907,6 +907,7 @@ function ctlRender(s) {
     atualizarProgresso($("ctlMidia"), m); atualizarProgresso($("ocMidia"), m);
   }
   $("ocMidia").hidden = !m;
+  if (!$("escolhaLeg").hidden) legendasRender();
 
   $("telaControles").toggleAttribute("data-off", !ctl.ligado);
   $("ctlOff").hidden = !!ctl.ligado;
@@ -963,10 +964,7 @@ document.addEventListener("click", (e) => {
   }
   if (a === "volume_jogo") return volumeJogo((ctl.som ? ctl.som.volume : 0) + +b.dataset.passo);
   if (a === "mudo_jogo") return ctl.som && controle(a, ctl.som.pid);
-  if (a === "legenda") {
-    if (!midia) return;
-    return controle("legenda", midia.legenda >= 0 ? -1 : midia.legendas[0].index);
-  }
+  if (a === "legenda") return abrirLegendas();
   controle(a, b.dataset.valor);
 });
 $("volBarra").addEventListener("pointerdown", () => (arrastandoVol = true));
@@ -975,6 +973,27 @@ $("volBarra").addEventListener("change", () => { arrastandoVol = false; controle
 function volumeJogo(v) { if (ctl.som) controle("volume_jogo", { pid: ctl.som.pid, volume: Math.max(0, Math.min(100, v)) }); }
 $("somBarra").addEventListener("pointerdown", () => (arrastandoSom = true));
 $("somBarra").addEventListener("change", () => { arrastandoSom = false; volumeJogo(+$("somBarra").value); });
+
+/* escolha da legenda (Jellyfin): a lista some se o episódio mudar, para não trocar a do seguinte */
+let legDe = null, legHtml = "";
+const legChave = (m) => (m && m.fonte === "jellyfin" ? [m.sessao, m.serie, m.episodio, m.titulo].join("|") : null);
+function abrirLegendas() {
+  legDe = legChave(midia); legHtml = "";
+  if (!legDe) return;
+  $("escolhaLeg").hidden = false;
+  legendasRender();
+}
+function legendasRender() {
+  if (legChave(midia) !== legDe || !ctl.ligado || !midia.controlavel) { $("escolhaLeg").hidden = true; return; }
+  const html = [{ index: -1, nome: "Sem legenda" }, ...(midia.legendas || [])]
+    .map((l) => `<button type="button" data-leg="${l.index}" aria-pressed="${l.index === -1 ? midia.legenda < 0 : l.index === midia.legenda}">${esc(l.nome)}</button>`).join("");
+  if (html !== legHtml) $("legLista").innerHTML = legHtml = html;   // só redesenha se mudou: não perde o toque nem a rolagem
+}
+$("escolhaLeg").onclick = (e) => {
+  const b = e.target.closest("[data-leg]");
+  if (b) controle("legenda", +b.dataset.leg);
+  if (b || e.target === $("escolhaLeg") || e.target.closest("#legFechar")) $("escolhaLeg").hidden = true;
+};
 
 /* pergunta na tela inteira; devolve true ou false */
 let responder = null;
