@@ -817,6 +817,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
     except Exception:
         cpu_name, threads, cores = "CPU", None, None
 
+    emu = nomes.Emuladores()
+
     def coletar():
         nonlocal ultima_limpeza
         q.collect()
@@ -867,6 +869,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
         snap["g5"] = seguro("g5", g5.snapshot)
         snap["alertas"] = seguro("alertas", lambda: alertas.avaliar(snap, snap["g5"]), [])
         novos = snap["fps"].pop("_novos", None)
+        if snap["fps"].get("app"):      # emulador: o nome do jogo que está dentro dele
+            snap["fps"]["titulo"] = seguro("emulador", lambda: emu.jogo(snap["fps"]["app"], fps.pid_atual))
         try:
             sessoes.tick(snap, novos)
             if time.time() - ultima_limpeza > 86400:
@@ -882,7 +886,7 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
             seguro("volume do jogo", lambda: win.seguir_jogo(fps.pid_atual, fps.exe_atual))
             som = seguro("volume do jogo", win.som_do_jogo)
             if som:
-                som["nome"] = sessoes.nome(som["app"])
+                som["nome"] = sessoes.nome(seguro("emulador", lambda: emu.jogo(som["app"], som["pid"])) or som["app"])
         snap["controles"] = {
             "ligado": ligado,
             "energia": controles.energia_snapshot() if ligado else None,

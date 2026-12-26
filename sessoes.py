@@ -194,7 +194,9 @@ class Sessoes:
         dt = min(5.0, agora - self.ultimo_tick) if self.ultimo_tick else 1.0
         self.ultimo_tick = agora
         fps = snap.get("fps") or {}
-        jogo = fps.get("app") if fps.get("fps") is not None else None
+        jogo = (fps.get("titulo") or fps.get("app")) if fps.get("fps") is not None else None
+        if fps.get("titulo") and self.ignorado(jogo):       # jogo dentro do emulador marcado "não é jogo"
+            jogo = None
 
         with self.lock:
             if self.atual and jogo == self.atual.jogo:

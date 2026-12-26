@@ -276,7 +276,7 @@ function render(s) {
   drawFps($("cFps"), hist.fps);
   $("fpsLow").textContent = fpsOn && low != null ? `1% ${fmt(low)}` : "";
   $("fpsSub").textContent = fpsOn
-    ? [s.sessao && s.sessao.jogo === pm.app ? s.sessao.nome : pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === pm.app && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
+    ? [s.sessao && s.sessao.jogo === (pm.titulo || pm.app) ? s.sessao.nome : pm.titulo || pm.app, ftm != null && `${fmt(ftm, 1)} ms`, s.sessao && s.sessao.jogo === (pm.titulo || pm.app) && `sessão ${dur(s.sessao.dur)}`].filter(Boolean).join(" · ")
     : pm.erro && /acess|access|admin|elev|privil|Performance Log/i.test(pm.erro) ? "sem permissão: reinicie o Windows" : pm.erro ? `leitor de FPS com erro: ${pm.erro}` : "nenhum jogo na tela";
   $("sensFonte").textContent = `${s.fonte === "lhm" ? "LibreHardwareMonitor" : s.fonte === "hwinfo" ? "HWiNFO" : "sem fonte"} · atual / mín / máx`;
   $("pkGpu").textContent = fmt(pico.gpu); $("pkCpu").textContent = fmt(pico.cpu);

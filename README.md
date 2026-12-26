@@ -227,6 +227,8 @@ Durante o jogo, o quadro de FPS mostra há quanto tempo a sessão está rolando.
 - **Mês:** toque em um mês (ex.: DEZ 26) para ver só as sessões, as horas, os kWh e o custo dele.
 - **Nome:** jogos do Steam e da Epic ganham o nome da loja sozinhos quando uma sessão começa. O botão **renomear**
   muda o nome de qualquer um.
+- **Emulador:** no Lichii e no Eden, a sessão leva o nome do jogo que está aberto dentro dele. Trocar de jogo abre
+  outra sessão. Se o jogo não informar o nome, fica o do emulador.
 - **Comparar:** embaixo do gráfico ficam as outras sessões do mesmo jogo, com a diferença de FPS e a versão do
   driver da NVIDIA, para ver se uma mudança melhorou ou piorou.
 
