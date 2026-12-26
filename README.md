@@ -189,7 +189,8 @@ A terceira tela deixa o tablet mexer no PC:
     "ventoinhas": {"lista": {"/lpc/nct6798d/0/control/0": {"nome": "CPU", "fonte": "cpu", "curva": [[0,35],[70,60],[88,100]]}}}
     ```
 - **Salvar clipe:** aperta Alt+F10 no PC, o atalho do Instant Replay da NVIDIA. Ligue o Instant Replay no
-  NVIDIA app (Alt+Z → Gravar) para funcionar.
+  NVIDIA app (Configurações → NVIDIA overlay; depois Alt+Z → Repetição Instantânea) para funcionar. O painel
+  espera o vídeo aparecer e responde "clipe salvo" com o nome do programa gravado, ou avisa que não salvou.
 - **Fechar jogo:** fecha à força o jogo que aparece no quadro de FPS, depois de confirmar. Programas do
   sistema e o próprio painel nunca são fechados.
 

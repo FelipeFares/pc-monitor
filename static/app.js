@@ -965,6 +965,7 @@ document.addEventListener("click", (e) => {
   if (a === "volume_jogo") return volumeJogo((ctl.som ? ctl.som.volume : 0) + +b.dataset.passo);
   if (a === "mudo_jogo") return ctl.som && controle(a, ctl.som.pid);
   if (a === "legenda") return abrirLegendas();
+  if (a === "clipe") avisar("salvando o clipe…");
   controle(a, b.dataset.valor);
 });
 $("volBarra").addEventListener("pointerdown", () => (arrastandoVol = true));
