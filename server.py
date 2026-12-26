@@ -817,6 +817,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
     except Exception:
         cpu_name, threads, cores = "CPU", None, None
 
+    emu = nomes.Emuladores()
+
     def coletar():
         nonlocal ultima_limpeza
         q.collect()
@@ -867,6 +869,8 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
         snap["g5"] = seguro("g5", g5.snapshot)
         snap["alertas"] = seguro("alertas", lambda: alertas.avaliar(snap, snap["g5"]), [])
         novos = snap["fps"].pop("_novos", None)
+        if snap["fps"].get("app"):      # emulador: o nome do jogo que está dentro dele
+            snap["fps"]["titulo"] = seguro("emulador", lambda: emu.jogo(snap["fps"]["app"], fps.pid_atual))
         try:
             sessoes.tick(snap, novos)
             if time.time() - ultima_limpeza > 86400:
@@ -882,7 +886,7 @@ def sampler(gpu, fps, g5, sessoes, win, jf, ven):
             seguro("volume do jogo", lambda: win.seguir_jogo(fps.pid_atual, fps.exe_atual))
             som = seguro("volume do jogo", win.som_do_jogo)
             if som:
-                som["nome"] = sessoes.nome(som["app"])
+                som["nome"] = sessoes.nome(seguro("emulador", lambda: emu.jogo(som["app"], som["pid"])) or som["app"])
         snap["controles"] = {
             "ligado": ligado,
             "energia": controles.energia_snapshot() if ligado else None,
@@ -1024,6 +1028,11 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self._http_simples():
             return
+        # lê o pedido antes de recusar: fechar sem ler derruba a conexão e a resposta pode não chegar
+        try:
+            corpo = self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 10000)))
+        except ValueError:
+            return self.send_error(400)
         if self.path != "/api/controle":
             return self.send_error(404)
         # cabeçalho próprio: um site qualquer aberto no navegador não consegue mandar (o CORS barra)
@@ -1032,8 +1041,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self._host_errado():
             return
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            pedido = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+            pedido = json.loads(corpo or b"{}")
             acao = pedido.get("acao")
             if acao in ("criar_pin", "remover_pin"):
                 if not self.eh_local():
@@ -1133,7 +1141,9 @@ def main():
     g5.start()
     Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config, {sem_exe(x) for x in FPS_IGNORE})
     fps.ignorado = sessoes.ignorado
-    sessoes.achar_nome = lambda app: nomes.do_caminho(nomes.caminho_do_processo(fps.pid_atual))
+    # só para o próprio programa: o jogo dentro de um emulador já vem com o nome certo
+    sessoes.achar_nome = lambda app: (nomes.do_caminho(nomes.caminho_do_processo(fps.pid_atual))
+                                      if app == sem_exe(fps.exe_atual or "") else None)
     Handler.pin = Pin(os.path.join(ROOT, "dados"))
     Handler.win = win = controles.MidiaWindows()
     win.start()
