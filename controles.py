@@ -8,6 +8,7 @@ Os controles só funcionam com "controles": {"ligado": true} no config.local.jso
 """
 
 import ctypes
+import glob
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+import winreg
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MIDIA_PS1 = os.path.join(ROOT, "ferramentas", "midia.ps1")
@@ -296,6 +298,49 @@ def clipe_nvidia():
     time.sleep(0.05)
     u.keybd_event(VK_F10, 0x44, UP, 0)
     u.keybd_event(VK_MENU, 0x38, UP, 0)
+
+
+def nvidia_gravacao():
+    """(sobreposição ligada, pasta dos vídeos), do registro do NVIDIA app."""
+    pasta = os.path.join(os.path.expanduser("~"), "Videos", "NVIDIA")
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\NVIDIA Corporation\Global\ShadowPlay\NVSPCAPS") as k:
+            ligada = any(winreg.QueryValueEx(k, "IsShadowPlayEnabled")[0])
+            try:
+                pasta = winreg.QueryValueEx(k, "DefaultPathW")[0].decode("utf-16-le").rstrip("\0") or pasta
+            except OSError:
+                pass
+            return ligada, pasta
+    except OSError:
+        return False, pasta
+
+
+_clipe = threading.Lock()
+
+
+def salvar_clipe(nvidia=nvidia_gravacao, apertar=clipe_nvidia, limite=10, passo=0.3):
+    """Aperta Alt+F10 e só diz que salvou quando o vídeo aparece. A NVIDIA guarda numa pasta com o nome do
+    programa gravado: ele vai na mensagem, para dar para ver se pegou o programa errado."""
+    if not _clipe.acquire(blocking=False):
+        raise RuntimeError("já está salvando um clipe")
+    try:
+        ligada, pasta = nvidia()
+        if not ligada:
+            raise RuntimeError("gravação desligada: ligue o NVIDIA overlay nas configurações do NVIDIA app")
+        busca = os.path.join(glob.escape(pasta), "*", "*.DVR.mp4")
+        antes, tamanhos = set(glob.glob(busca)), {}
+        apertar()
+        fim = time.monotonic() + limite
+        while time.monotonic() < fim:
+            time.sleep(passo)
+            for arq in set(glob.glob(busca)) - antes:
+                tam = os.path.getsize(arq)
+                if tam and tam == tamanhos.get(arq):       # parou de crescer: terminou de gravar
+                    return "clipe salvo: " + os.path.basename(os.path.dirname(arq))
+                tamanhos[arq] = tam
+        raise RuntimeError("não salvou: ligue a Repetição Instantânea (Alt+Shift+F10) e jogue um pouco antes")
+    finally:
+        _clipe.release()
 
 
 def fechar_processo(pid, nome):

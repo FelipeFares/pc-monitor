@@ -1107,8 +1107,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.win.mudo_jogo(valor)
             return "ok"
         if acao == "clipe":
-            controles.clipe_nvidia()
-            return "clipe pedido (Alt+F10)"
+            return controles.salvar_clipe()
         if acao == "energia":
             return "plano: " + controles.trocar_plano("desempenho" if valor == "desempenho" else "equilibrado")
         if acao == "ventoinhas":
