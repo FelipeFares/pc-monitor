@@ -1028,6 +1028,11 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self._http_simples():
             return
+        # lê o pedido antes de recusar: fechar sem ler derruba a conexão e a resposta pode não chegar
+        try:
+            corpo = self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 10000)))
+        except ValueError:
+            return self.send_error(400)
         if self.path != "/api/controle":
             return self.send_error(404)
         # cabeçalho próprio: um site qualquer aberto no navegador não consegue mandar (o CORS barra)
@@ -1036,8 +1041,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self._host_errado():
             return
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            pedido = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+            pedido = json.loads(corpo or b"{}")
             acao = pedido.get("acao")
             if acao in ("criar_pin", "remover_pin"):
                 if not self.eh_local():
@@ -1137,7 +1141,9 @@ def main():
     g5.start()
     Handler.sessoes = sessoes = Sessoes(os.path.join(ROOT, "dados"), config, {sem_exe(x) for x in FPS_IGNORE})
     fps.ignorado = sessoes.ignorado
-    sessoes.achar_nome = lambda app: nomes.do_caminho(nomes.caminho_do_processo(fps.pid_atual))
+    # só para o próprio programa: o jogo dentro de um emulador já vem com o nome certo
+    sessoes.achar_nome = lambda app: (nomes.do_caminho(nomes.caminho_do_processo(fps.pid_atual))
+                                      if app == sem_exe(fps.exe_atual or "") else None)
     Handler.pin = Pin(os.path.join(ROOT, "dados"))
     Handler.win = win = controles.MidiaWindows()
     win.start()
