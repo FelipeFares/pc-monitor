@@ -393,6 +393,15 @@ body[data-parado] .telas{opacity:.4;filter:grayscale(1)}
   .ctl-midia{grid-row:auto;grid-column:1 / -1}
   .midia-capa{max-height:12rem}
 }
+/* ---------- deitado: a página fica presa às quatro bordas ----------
+   Nada de 100dvh aqui: no app instalado, o Chrome do Android às vezes calcula o dvh com a barra de
+   endereço (56 px a mais) e não corrige. A página ficava maior que a tela e rolava, com o alto ou o pé cortado.
+   touch-action tira o zoom de pinça, que também deixaria a página maior que a tela. */
+@media (orientation:landscape){
+  html,body{height:100%;min-height:0;overflow:hidden;overscroll-behavior:none;touch-action:pan-x pan-y}
+  .shell{position:fixed;inset:0;height:auto}
+  #awake{height:100%}
+}
 /* telas até ~1400 px: os kanjis dos botões saem para o título caber */
 @media (max-width:1400px){.abas button i,.direita .btn:not(.relogio) i{display:none}}
 @media (max-width:820px) and (orientation:landscape){
